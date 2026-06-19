@@ -1,0 +1,14 @@
+import React from 'react';
+
+const PlaygroundHeader = () => (
+  <div className="absolute top-0 left-0 w-full pt-[calc(var(--navbar-height)+var(--space-lg))] text-center z-10 pointer-events-none select-none">
+    <h3 className="text-[clamp(1.75rem,4vw,3.5rem)] font-extrabold bg-gradient-to-br from-white via-accent-primary to-accent-secondary bg-clip-text text-transparent drop-shadow-2xl">
+      The Garage
+    </h3>
+    <p className="text-text-secondary max-w-[500px] mx-auto mt-sm text-sm md:text-base leading-relaxed opacity-80 backdrop-blur-sm bg-bg-primary/10 rounded-full px-md py-xs">
+      Interactive 3D Engineering Space — Porsche 911
+    </p>
+  </div>
+);
+
+export default PlaygroundHeader;

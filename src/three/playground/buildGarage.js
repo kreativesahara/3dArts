@@ -1,0 +1,396 @@
+import * as THREE from 'three';
+import { Reflector } from 'three/examples/jsm/objects/Reflector';
+
+/* ─────────────────────────────────────────────────────────────
+   Builds the garage environment (walls, floor, ceiling,
+   lights, props) — all procedural Three.js geometry.
+   ───────────────────────────────────────────────────────────── */
+export default function buildGarage(scene) {
+  const assets = []; // keep refs for cleanup
+
+  // ── Dimensions ──────────────────────────────────────────────
+  const W = 18;  // width  (x)
+  const D = 22;  // depth  (z)
+  const H = 7;   // height (y)
+  const floorY = -0.5;
+
+  // ── Materials ───────────────────────────────────────────────
+  const concreteMat = new THREE.MeshStandardMaterial({
+    color: 0x1a1a24,
+    roughness: 0.92,
+    metalness: 0.05,
+  });
+
+  const wallMat = new THREE.MeshStandardMaterial({
+    color: 0x14141e,
+    roughness: 0.95,
+    metalness: 0.02,
+  });
+
+  const ceilingMat = new THREE.MeshStandardMaterial({
+    color: 0x0e0e16,
+    roughness: 1,
+    metalness: 0,
+    side: THREE.BackSide,
+  });
+
+  const accentMat = new THREE.MeshStandardMaterial({
+    color: 0x6c63ff,
+    emissive: 0x6c63ff,
+    emissiveIntensity: 0.8,
+    roughness: 0.4,
+    metalness: 0.6,
+  });
+
+  const warmAccentMat = new THREE.MeshStandardMaterial({
+    color: 0xff6b35,
+    emissive: 0xff6b35,
+    emissiveIntensity: 0.6,
+    roughness: 0.4,
+    metalness: 0.6,
+  });
+
+  // ── Floor (reflective) ─────────────────────────────────────
+  const floorGeo = new THREE.PlaneGeometry(W, D);
+  const reflector = new Reflector(floorGeo, {
+    clipBias: 0.003,
+    textureWidth: 512,
+    textureHeight: 512,
+    color: 0x111118,
+  });
+  reflector.rotation.x = -Math.PI / 2;
+  reflector.position.y = floorY;
+  scene.add(reflector);
+  assets.push(reflector);
+
+  // ── Shadow-catching ground plane ───────────────────────────
+  // Reflector can't receive standard shadows, so this transparent
+  // ShadowMaterial plane sits just above it to catch realistic
+  // contact shadows from the car and props.
+  const shadowPlaneGeo = new THREE.PlaneGeometry(W, D);
+  const shadowPlaneMat = new THREE.ShadowMaterial({
+    opacity: 0.55,
+    color: 0x000000,
+  });
+  const shadowPlane = new THREE.Mesh(shadowPlaneGeo, shadowPlaneMat);
+  shadowPlane.rotation.x = -Math.PI / 2;
+  shadowPlane.position.y = floorY + 0.002;
+  shadowPlane.receiveShadow = true;
+  scene.add(shadowPlane);
+  assets.push(shadowPlane);
+
+  // Slightly-above overlay for epoxy-sheen look
+  const overlayGeo = new THREE.PlaneGeometry(W, D);
+  const overlayMat = new THREE.MeshStandardMaterial({
+    color: 0x0f0f18,
+    roughness: 0.35,
+    metalness: 0.15,
+    transparent: true,
+    opacity: 0.55,
+  });
+  const overlay = new THREE.Mesh(overlayGeo, overlayMat);
+  overlay.rotation.x = -Math.PI / 2;
+  overlay.position.y = floorY + 0.007;
+  overlay.receiveShadow = true;
+  scene.add(overlay);
+  assets.push(overlay);
+
+  // ── Floor grid lines (epoxy markings) ──────────────────────
+  const gridLineMat = new THREE.MeshStandardMaterial({
+    color: 0x6c63ff,
+    emissive: 0x6c63ff,
+    emissiveIntensity: 0.25,
+    transparent: true,
+    opacity: 0.12,
+  });
+  // Two parking-bay side lines
+  for (const xPos of [-2.8, 2.8]) {
+    const lineGeo = new THREE.PlaneGeometry(0.08, D * 0.6);
+    const line = new THREE.Mesh(lineGeo, gridLineMat);
+    line.rotation.x = -Math.PI / 2;
+    line.position.set(xPos, floorY + 0.01, -1);
+    scene.add(line);
+    assets.push(line);
+  }
+
+  // ── Back Wall ──────────────────────────────────────────────
+  const backWallGeo = new THREE.PlaneGeometry(W, H);
+  const backWall = new THREE.Mesh(backWallGeo, wallMat.clone());
+  backWall.position.set(0, floorY + H / 2, -D / 2);
+  scene.add(backWall);
+  assets.push(backWall);
+
+  // Accent stripe on back wall
+  const stripeGeo = new THREE.PlaneGeometry(W, 0.06);
+  const stripe = new THREE.Mesh(stripeGeo, accentMat.clone());
+  stripe.position.set(0, floorY + 1.2, -D / 2 + 0.01);
+  scene.add(stripe);
+  assets.push(stripe);
+
+  // Secondary warm stripe
+  const stripe2 = new THREE.Mesh(stripeGeo.clone(), warmAccentMat.clone());
+  stripe2.position.set(0, floorY + 1.3, -D / 2 + 0.01);
+  scene.add(stripe2);
+  assets.push(stripe2);
+
+  // ── "PORSCHE / 911" Wall Sign (Michroma — Porsche-style font) ─
+  const signCanvas = document.createElement('canvas');
+  signCanvas.width = 1024;
+  signCanvas.height = 512;
+
+  const signTexture = new THREE.CanvasTexture(signCanvas);
+  signTexture.anisotropy = 4;
+
+  const signGeo = new THREE.PlaneGeometry(8, 4);
+  const signMat = new THREE.MeshBasicMaterial({
+    map: signTexture,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.FrontSide,
+  });
+  const sign = new THREE.Mesh(signGeo, signMat);
+  sign.position.set(0, floorY + H / 2 + 0.5, -D / 2 + 0.03);
+  scene.add(sign);
+  assets.push(sign);
+
+  // Draw the sign text (called after font loads)
+  function drawSignText() {
+    const ctx = signCanvas.getContext('2d');
+    ctx.clearRect(0, 0, signCanvas.width, signCanvas.height);
+    ctx.textAlign = 'center';
+
+    // ─ Line 1: "PORSCHE" ─
+    const porscheY = 170;
+    ctx.shadowColor = '#6c63ff';
+    ctx.shadowBlur = 40;
+    ctx.fillStyle = '#6c63ff';
+    ctx.font = '130px Michroma, sans-serif';
+    ctx.fillText('PORSCHE', signCanvas.width / 2, porscheY);
+    // Crisp white pass
+    ctx.shadowColor = '#00d4ff';
+    ctx.shadowBlur = 20;
+    ctx.fillStyle = '#f0f0f5';
+    ctx.fillText('PORSCHE', signCanvas.width / 2, porscheY);
+
+    // ─ Line 2: "911" ─
+    const nineY = 370;
+    ctx.shadowColor = '#6c63ff';
+    ctx.shadowBlur = 50;
+    ctx.fillStyle = '#6c63ff';
+    ctx.font = '200px Michroma, sans-serif';
+    ctx.fillText('911', signCanvas.width / 2, nineY);
+    // Crisp white pass
+    ctx.shadowColor = '#00d4ff';
+    ctx.shadowBlur = 25;
+    ctx.fillStyle = '#f0f0f5';
+    ctx.fillText('911', signCanvas.width / 2, nineY);
+
+    signTexture.needsUpdate = true;
+  }
+
+  // Draw immediately (fallback font), then re-draw once Michroma loads
+  drawSignText();
+  document.fonts.ready.then(() => {
+    drawSignText();
+  });
+
+  // ── Side Walls ─────────────────────────────────────────────
+  const sideWallGeo = new THREE.PlaneGeometry(D, H);
+
+  const leftWall = new THREE.Mesh(sideWallGeo, wallMat.clone());
+  leftWall.rotation.y = Math.PI / 2;
+  leftWall.position.set(-W / 2, floorY + H / 2, 0);
+  scene.add(leftWall);
+  assets.push(leftWall);
+
+  const rightWall = new THREE.Mesh(sideWallGeo, wallMat.clone());
+  rightWall.rotation.y = -Math.PI / 2;
+  rightWall.position.set(W / 2, floorY + H / 2, 0);
+  scene.add(rightWall);
+  assets.push(rightWall);
+
+  // Side wall accent strips (vertical neon)
+  for (const side of [-1, 1]) {
+    const neonGeo = new THREE.PlaneGeometry(0.04, H * 0.8);
+    const neon = new THREE.Mesh(neonGeo, accentMat.clone());
+    neon.rotation.y = side === -1 ? Math.PI / 2 : -Math.PI / 2;
+    neon.position.set(side * (W / 2 - 0.01), floorY + H * 0.45, -3);
+    scene.add(neon);
+    assets.push(neon);
+  }
+
+  // ── Ceiling (transparent for aerial view) ──────────────────
+  const ceilingGeo = new THREE.PlaneGeometry(W, D);
+  const transparentCeilingMat = new THREE.MeshStandardMaterial({
+    color: 0x0e0e16,
+    roughness: 1,
+    metalness: 0,
+    side: THREE.BackSide,
+    transparent: true,
+    opacity: 0.15,
+    depthWrite: false,
+  });
+  const ceiling = new THREE.Mesh(ceilingGeo, transparentCeilingMat);
+  ceiling.rotation.x = Math.PI / 2;
+  ceiling.position.y = floorY + H;
+  ceiling.renderOrder = 1; // render after opaques so transparency works
+  scene.add(ceiling);
+  assets.push(ceiling);
+
+  // ── Overhead Fluorescent Tubes ─────────────────────────────
+  const tubeGeo = new THREE.CylinderGeometry(0.04, 0.04, 6, 8);
+  const tubeMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: 0xddeeff,
+    emissiveIntensity: 1.5,
+    roughness: 0.2,
+    metalness: 0.1,
+  });
+
+  const tubePositions = [
+    { x: -3, z: -4 },
+    { x:  3, z: -4 },
+    { x: -3, z:  3 },
+    { x:  3, z:  3 },
+  ];
+
+  tubePositions.forEach(({ x, z }) => {
+    const tube = new THREE.Mesh(tubeGeo, tubeMat);
+    tube.rotation.z = Math.PI / 2;
+    tube.position.set(x, floorY + H - 0.15, z);
+    scene.add(tube);
+    assets.push(tube);
+
+    // Housing bracket
+    const bracketGeo = new THREE.BoxGeometry(6.4, 0.08, 0.3);
+    const bracketMat = new THREE.MeshStandardMaterial({ color: 0x222233, roughness: 0.8 });
+    const bracket = new THREE.Mesh(bracketGeo, bracketMat);
+    bracket.position.set(x, floorY + H - 0.06, z);
+    scene.add(bracket);
+    assets.push(bracket);
+  });
+
+  // ── Neon Under-glow Strips (floor edges) ───────────────────
+  const neonStripGeo = new THREE.BoxGeometry(W * 0.9, 0.02, 0.06);
+  const neonStripMat = new THREE.MeshStandardMaterial({
+    color: 0x00d4ff,
+    emissive: 0x00d4ff,
+    emissiveIntensity: 1.2,
+    transparent: true,
+    opacity: 0.7,
+  });
+
+  const neonBack = new THREE.Mesh(neonStripGeo, neonStripMat);
+  neonBack.position.set(0, floorY + 0.02, -D / 2 + 0.1);
+  scene.add(neonBack);
+  assets.push(neonBack);
+
+  // ── Tool Rack / Pegboard Silhouettes (back wall) ───────────
+  const pegGeo = new THREE.PlaneGeometry(5, 3);
+  const pegMat = new THREE.MeshStandardMaterial({
+    color: 0x1e1e30,
+    roughness: 0.85,
+    metalness: 0.1,
+  });
+
+  // Left pegboard
+  const pegL = new THREE.Mesh(pegGeo, pegMat);
+  pegL.position.set(-5, floorY + 3.5, -D / 2 + 0.02);
+  scene.add(pegL);
+  assets.push(pegL);
+
+  // Right pegboard
+  const pegR = new THREE.Mesh(pegGeo, pegMat);
+  pegR.position.set(5, floorY + 3.5, -D / 2 + 0.02);
+  scene.add(pegR);
+  assets.push(pegR);
+
+  // Pegboard tool silhouettes (simple shapes)
+  const toolMat = new THREE.MeshStandardMaterial({
+    color: 0x2a2a42,
+    roughness: 0.6,
+    metalness: 0.3,
+  });
+
+  // Wrench shapes on left board
+  [-5.8, -5, -4.2].forEach((x, i) => {
+    const height = 1.0 + i * 0.3;
+    const toolGeo = new THREE.BoxGeometry(0.12, height, 0.04);
+    const tool = new THREE.Mesh(toolGeo, toolMat);
+    tool.position.set(x, floorY + 3 + i * 0.15, -D / 2 + 0.04);
+    scene.add(tool);
+    assets.push(tool);
+
+    // Wrench head
+    const headGeo = new THREE.BoxGeometry(0.3, 0.15, 0.04);
+    const head = new THREE.Mesh(headGeo, toolMat);
+    head.position.set(x, floorY + 3 + height / 2 + i * 0.15, -D / 2 + 0.04);
+    scene.add(head);
+    assets.push(head);
+  });
+
+  // Circular shapes on right board (gauges / wheels)
+  [4.3, 5.1, 5.8].forEach((x) => {
+    const ringGeo = new THREE.RingGeometry(0.28, 0.35, 16);
+    const ring = new THREE.Mesh(ringGeo, toolMat);
+    ring.position.set(x, floorY + 3.8, -D / 2 + 0.04);
+    scene.add(ring);
+    assets.push(ring);
+  });
+
+  // ── Workbench (left side) ──────────────────────────────────
+  const benchTopGeo = new THREE.BoxGeometry(4, 0.12, 1.5);
+  const benchMat = new THREE.MeshStandardMaterial({ color: 0x2a2a3a, roughness: 0.7, metalness: 0.15 });
+  const benchTop = new THREE.Mesh(benchTopGeo, benchMat);
+  benchTop.position.set(-6.5, floorY + 1.1, -D / 2 + 1.2);
+  scene.add(benchTop);
+  assets.push(benchTop);
+
+  // Legs
+  [[-8.3, -D / 2 + 0.5], [-8.3, -D / 2 + 1.9], [-4.7, -D / 2 + 0.5], [-4.7, -D / 2 + 1.9]].forEach(([x, z]) => {
+    const legGeo = new THREE.BoxGeometry(0.1, 1.6, 0.1);
+    const legMat = new THREE.MeshStandardMaterial({ color: 0x333344, roughness: 0.6, metalness: 0.3 });
+    const leg = new THREE.Mesh(legGeo, legMat);
+    leg.position.set(x, floorY + 0.8, z);
+    scene.add(leg);
+    assets.push(leg);
+  });
+
+  // ── Barrel / Oil Drum (right rear) ─────────────────────────
+  const barrelGeo = new THREE.CylinderGeometry(0.45, 0.45, 1.3, 16);
+  const barrelMat = new THREE.MeshStandardMaterial({ color: 0x1a3a1a, roughness: 0.7, metalness: 0.2 });
+  const barrel = new THREE.Mesh(barrelGeo, barrelMat);
+  barrel.position.set(7, floorY + 0.65, -D / 2 + 1.5);
+  scene.add(barrel);
+  assets.push(barrel);
+
+  // Barrel rim highlight
+  const rimGeo = new THREE.TorusGeometry(0.45, 0.03, 8, 24);
+  const rimMat = new THREE.MeshStandardMaterial({ color: 0x444444, roughness: 0.3, metalness: 0.6 });
+  const rimTop = new THREE.Mesh(rimGeo, rimMat);
+  rimTop.rotation.x = Math.PI / 2;
+  rimTop.position.set(7, floorY + 1.3, -D / 2 + 1.5);
+  scene.add(rimTop);
+  assets.push(rimTop);
+
+  // Second barrel
+  const barrel2 = barrel.clone();
+  barrel2.position.set(7.9, floorY + 0.65, -D / 2 + 2.2);
+  barrel2.material = barrelMat.clone();
+  barrel2.material.color.setHex(0x2a1a1a);
+  scene.add(barrel2);
+  assets.push(barrel2);
+
+  // ── Tire Stack (right side) ────────────────────────────────
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.95, metalness: 0.02 });
+  [0, 0.5, 1.0].forEach((yOff) => {
+    const tireGeo = new THREE.TorusGeometry(0.38, 0.18, 12, 24);
+    const tire = new THREE.Mesh(tireGeo, tireMat);
+    tire.rotation.x = Math.PI / 2;
+    tire.position.set(7.5, floorY + 0.2 + yOff, 3);
+    scene.add(tire);
+    assets.push(tire);
+  });
+
+  return assets;
+}
