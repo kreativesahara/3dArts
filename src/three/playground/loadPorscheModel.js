@@ -9,7 +9,7 @@ export default function loadPorscheModel(scene) {
   const loader = new GLTFLoader();
 
   loader.load(
-    '/models/porche_911.glb',
+    '/models/porche_gt4.glb',
     (gltf) => {
       const model = gltf.scene;
 
