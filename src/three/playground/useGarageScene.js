@@ -4,6 +4,8 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
 import buildGarage from './buildGarage';
 import buildLighting from './buildLighting';
 import loadPorscheModel from './loadPorscheModel';
+import { createCamera, resizeCamera } from './createCamera';
+import { pulseAccentLights } from './lightingEffects';
 
 /* ─────────────────────────────────────────────────────────────
    Sets up, animates and tears down the garage scene on a
@@ -17,12 +19,7 @@ export default function useGarageScene() {
     const scene = new THREE.Scene();
     scene.fog = new THREE.FogExp2(0x0a0a12, 0.022);
 
-    const camera = new THREE.PerspectiveCamera(
-      50,
-      window.innerWidth / window.innerHeight,
-      0.1,
-      200
-    );
+    const camera = createCamera();
 
     const renderer = new THREE.WebGLRenderer({
       canvas: canvasRef.current,
@@ -61,9 +58,7 @@ export default function useGarageScene() {
       const h = window.innerHeight;
       renderer.setSize(w, h);
       renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-      camera.aspect = w / h;
-      camera.fov = w < 768 ? 60 : 50;
-      camera.updateProjectionMatrix();
+      resizeCamera(camera, w, h);
       controls.minDistance = w < 768 ? 5 : 3;
       controls.maxDistance = w < 768 ? 16 : 14;
     };
@@ -76,8 +71,6 @@ export default function useGarageScene() {
     // ── Load Porsche 911 ──────────────────────────────────────
     loadPorscheModel(scene);
 
-    // ── Camera Start Position ─────────────────────────────────
-    camera.position.set(6, 2.8, 7);
     controls.update();
 
     // ── Animation Loop ────────────────────────────────────────
@@ -86,20 +79,7 @@ export default function useGarageScene() {
 
     function animate() {
       frameId = requestAnimationFrame(animate);
-      const t = clock.getElapsedTime();
-
-      // Subtle light pulsing for atmosphere
-      if (lightsArr.length > 0) {
-        const accentIdx = lightsArr.findIndex((l) => l.isPointLight && l.color.getHex() === 0xff6b35);
-        if (accentIdx !== -1) {
-          lightsArr[accentIdx].intensity = 8 + Math.sin(t * 1.5) * 2;
-        }
-        const cyanIdx = lightsArr.findIndex((l) => l.isPointLight && l.color.getHex() === 0x00d4ff);
-        if (cyanIdx !== -1) {
-          lightsArr[cyanIdx].intensity = 6 + Math.sin(t * 1.2 + 1) * 1.5;
-        }
-      }
-
+      pulseAccentLights(lightsArr, clock.getElapsedTime());
       controls.update();
       renderer.render(scene, camera);
     }
