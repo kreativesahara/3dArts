@@ -68,11 +68,16 @@ export default {
           '0%': { transform: 'translate(0, 0) scale(1)' },
           '100%': { transform: 'translate(50px, 50px) scale(1.1)' },
         },
+        spinSlow: {
+          'from': { transform: 'rotate(0deg)' },
+          'to': { transform: 'rotate(360deg)' },
+        },
       },
       animation: {
         'reveal-up': 'revealUp 0.8s var(--ease-smooth) forwards',
         'pulse-glow': 'pulseGlow 3s ease-in-out infinite alternate',
         'blob-float': 'blobFloat 10s ease-in-out infinite alternate',
+        'spin-slow': 'spinSlow 3s linear infinite',
       },
     },
   },

@@ -11,12 +11,16 @@ import { pulseAccentLights } from './lightingEffects';
    Sets up, animates and tears down the garage scene on a
    canvas. Returns the ref to attach to a <canvas>.
    ───────────────────────────────────────────────────────────── */
-export default function useGarageScene(onProgress) {
+export default function useGarageScene(onProgress, onSpeedChange) {
   const canvasRef = useRef(null);
   const apiRef = useRef({
     setCarColor: () => {},
     setCameraView: () => {},
-    cameraMode: 'follow', // 'follow' or 'fixed'
+    focusFeature: () => {},
+    toggleTurntable: () => {},
+    setLightingMode: () => {},
+    takeScreenshot: () => {},
+    cameraMode: 'follow', // 'follow' | 'fixed' | 'turntable'
   });
 
   useEffect(() => {
@@ -87,6 +91,21 @@ export default function useGarageScene(onProgress) {
     const targetCamPos = new THREE.Vector3();
     const targetCamLook = new THREE.Vector3();
     let isTransitioning = false;
+
+    // ── Turntable State ───────────────────────────────────────
+    let turntableAngle = 0;
+    const turntableRadius = 8;
+    const turntableSpeed = 0.004; // radians per frame
+    const turntableHeight = 2.0;
+
+    // ── Lighting Mode State ───────────────────────────────────
+    // Indices into lightsArr:  0=ambient, 1=hemi, 2=key, 3=fill, 4=rim, 5=accentPt, 6=cyanPt, 7-10=tube pts
+    const LIGHT_MODES = {
+      neon:      { ambientI: 0.3,  keyI: 0.6,  fillColor: 0x6688ff, fillI: 30, rimColor: 0x6c63ff, rimI: 45, accentI: 10, cyanI: 9,  bgColor: 0x0a0a12 },
+      spotlight: { ambientI: 0.05, keyI: 3.5,  fillColor: 0x334466, fillI: 5,  rimColor: 0x222244, rimI: 5,  accentI: 0,  cyanI: 0,  bgColor: 0x060608 },
+      workshop:  { ambientI: 0.8,  keyI: 2.2,  fillColor: 0xffffff, fillI: 20, rimColor: 0xeeeeff, rimI: 8,  accentI: 0,  cyanI: 0,  bgColor: 0x141420 },
+    };
+    let lightingPulseEnabled = true;
 
     const onKeyDown = (e) => {
       const key = e.key.toLowerCase();
@@ -166,6 +185,52 @@ export default function useGarageScene(onProgress) {
         targetCamLook.set(lookAtPos.x, lookAtPos.y, lookAtPos.z);
       };
 
+      // toggleTurntable: orbit camera 360° around the car
+      apiRef.current.toggleTurntable = () => {
+        if (apiRef.current.cameraMode === 'turntable') {
+          apiRef.current.cameraMode = 'follow';
+        } else {
+          apiRef.current.cameraMode = 'turntable';
+          // Seed turntable angle from current camera position relative to car
+          const carPos = carModel ? carModel.position : new THREE.Vector3();
+          const dx = camera.position.x - carPos.x;
+          const dz = camera.position.z - carPos.z;
+          turntableAngle = Math.atan2(dx, dz);
+        }
+      };
+
+      // setLightingMode: swap the garage atmosphere
+      apiRef.current.setLightingMode = (modeName) => {
+        const m = LIGHT_MODES[modeName];
+        if (!m) return;
+        lightingPulseEnabled = (modeName === 'neon');
+        lightsArr[0].intensity = m.ambientI;           // ambient
+        lightsArr[2].intensity = m.keyI;               // key
+        lightsArr[3].color.setHex(m.fillColor);
+        lightsArr[3].intensity = m.fillI;              // fill
+        lightsArr[4].color.setHex(m.rimColor);
+        lightsArr[4].intensity = m.rimI;               // rim
+        lightsArr[5].intensity = m.accentI;            // warm accent
+        lightsArr[6].intensity = m.cyanI;              // cyan
+        // Tube overhead lights (indices 7-10)
+        for (let i = 7; i <= 10; i++) {
+          if (lightsArr[i]) lightsArr[i].intensity = modeName === 'workshop' ? 25 : modeName === 'spotlight' ? 0 : 15;
+        }
+        renderer.setClearColor(m.bgColor, 1);
+        scene.fog = new THREE.FogExp2(m.bgColor, modeName === 'spotlight' ? 0.018 : 0.022);
+      };
+
+      // takeScreenshot: downloads current frame as PNG
+      apiRef.current.takeScreenshot = () => {
+        // Render one extra frame to ensure latest state
+        renderer.render(scene, camera);
+        const dataURL = renderer.domElement.toDataURL('image/png');
+        const a = document.createElement('a');
+        a.href = dataURL;
+        a.download = 'porsche-gt4-garage.png';
+        a.click();
+      };
+
     }).catch(err => console.error(err));
 
     controls.update();
@@ -176,7 +241,7 @@ export default function useGarageScene(onProgress) {
 
     function animate() {
       frameId = requestAnimationFrame(animate);
-      pulseAccentLights(lightsArr, clock.getElapsedTime());
+      if (lightingPulseEnabled) pulseAccentLights(lightsArr, clock.getElapsedTime());
 
       // ── Hologram Reveal Animation ─────────────────────────────
       if (carModel && carModel.userData.hologramUniforms) {
@@ -191,58 +256,61 @@ export default function useGarageScene(onProgress) {
 
       // ── Driving Physics ─────────────────────────────────────
       if (carModel) {
-        // Accelerate / Brake
-        if (keys.w) speed += acceleration;
-        else if (keys.s) speed -= acceleration;
-        else {
-          // Friction
-          if (speed > 0) {
-            speed -= friction;
-            if (speed < 0) speed = 0;
-          } else if (speed < 0) {
-            speed += friction;
-            if (speed > 0) speed = 0;
+        // Accelerate / Brake — only when driving
+        if (apiRef.current.cameraMode === 'follow') {
+          if (keys.w) speed += acceleration;
+          else if (keys.s) speed -= acceleration;
+          else {
+            // Friction
+            if (speed > 0) { speed -= friction; if (speed < 0) speed = 0; }
+            else if (speed < 0) { speed += friction; if (speed > 0) speed = 0; }
           }
+        } else {
+          // Not driving — bleed speed to zero via friction so car coasts to stop
+          if (speed > 0) { speed -= friction; if (speed < 0) speed = 0; }
+          else if (speed < 0) { speed += friction; if (speed > 0) speed = 0; }
         }
-        
+
         // Clamp speed
         speed = THREE.MathUtils.clamp(speed, -maxSpeed / 2, maxSpeed);
 
-        // Steering
-        const turnSpeed = 0.04;
-        if (keys.a && speed !== 0) {
-          steering += turnSpeed;
-        } else if (keys.d && speed !== 0) {
-          steering -= turnSpeed;
+        // Steering — only when driving
+        if (apiRef.current.cameraMode === 'follow') {
+          const turnSpeed = 0.04;
+          if (keys.a && speed !== 0) steering += turnSpeed;
+          else if (keys.d && speed !== 0) steering -= turnSpeed;
+          else steering *= 0.8;
         } else {
-          // auto-center steering loosely
-          steering *= 0.8; 
+          steering *= 0.8; // auto-centre when not driving
         }
         steering = THREE.MathUtils.clamp(steering, -0.6, 0.6);
 
         // Apply movement
-        // When going backwards, steering is inverted
         const dir = speed > 0 ? 1 : (speed < 0 ? -1 : 0);
         carModel.rotation.y += steering * dir * (Math.abs(speed) / maxSpeed);
 
-        // Calculate velocity vector based on heading
         const velocity = new THREE.Vector3(0, 0, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), carModel.rotation.y);
         carModel.position.add(velocity.multiplyScalar(speed));
 
         // Animate wheels
         if (carWheels && carWheels.length > 0) {
-          const wheelCircumference = 2 * Math.PI * 0.35; // approx radius
+          const wheelCircumference = 2 * Math.PI * 0.35;
           const rotationAngle = (speed / wheelCircumference) * Math.PI * 2;
-          
-          carWheels.forEach(wheel => {
-            // Spin wheels
-            wheel.rotateX(rotationAngle);
-            // We could also apply steering angle to front wheels if we identified them
-          });
+          carWheels.forEach(wheel => wheel.rotateX(rotationAngle));
         }
 
-        // Camera Follow or Fixed View
-        if (apiRef.current.cameraMode === 'follow') {
+        // Report speed to React
+        if (onSpeedChange) onSpeedChange(Math.abs(speed) / maxSpeed);
+
+        // Camera Follow, Fixed View, or Turntable
+        if (apiRef.current.cameraMode === 'turntable') {
+          turntableAngle += turntableSpeed;
+          const carPos = carModel.position;
+          const tx = carPos.x + Math.sin(turntableAngle) * turntableRadius;
+          const tz = carPos.z + Math.cos(turntableAngle) * turntableRadius;
+          camera.position.lerp(new THREE.Vector3(tx, carPos.y + turntableHeight, tz), 0.04);
+          controls.target.lerp(new THREE.Vector3(carPos.x, carPos.y + 0.5, carPos.z), 0.04);
+        } else if (apiRef.current.cameraMode === 'follow') {
           const offset = new THREE.Vector3();
           offset.subVectors(camera.position, controls.target);
           controls.target.copy(carModel.position);

@@ -179,7 +179,7 @@ const PlaygroundReviewController = ({ api, isLoaded, activeFeature, onFeatureCha
       initial={{ opacity: 0, x: -30 }}
       animate={{ opacity: 1, x: 0 }}
       transition={{ duration: 0.7, delay: 0.5, ease: [0.16, 1, 0.3, 1] }}
-      className="absolute top-24 left-6 z-50 flex flex-row items-start gap-3 pointer-events-auto select-none"
+      className="flex flex-row items-start gap-3 pointer-events-auto select-none"
     >
       {/* ── Button column ── */}
       <div className="flex flex-col gap-2">

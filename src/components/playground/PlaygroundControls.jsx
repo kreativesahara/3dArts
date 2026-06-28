@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 
 const views = [
   { id: 'drive', label: 'Drive' },
@@ -8,13 +8,11 @@ const views = [
   { id: 'top', label: 'Top' },
 ];
 
-const PlaygroundControls = ({ api, isLoaded }) => {
-  const [activeView, setActiveView] = useState('drive');
-
+const PlaygroundControls = ({ api, isLoaded, activeView, onViewChange }) => {
   if (!isLoaded) return null;
 
   const handleViewClick = (viewId) => {
-    setActiveView(viewId);
+    onViewChange(viewId);
     if (api.current && api.current.setCameraView) {
       api.current.setCameraView(viewId);
     }
