@@ -135,7 +135,6 @@ export default function useGarageScene(onProgress, onSpeedChange) {
       carModel = model;
       carWheels = wheels;
       carBodyMaterial = bodyMaterial;
-      if (onProgress) onProgress(100);
 
       // Define API methods once model is loaded
       apiRef.current.setCarColor = (hex) => {
@@ -231,6 +230,7 @@ export default function useGarageScene(onProgress, onSpeedChange) {
         a.click();
       };
 
+      if (onProgress) onProgress(100);
     }).catch(err => console.error(err));
 
     controls.update();
@@ -238,19 +238,27 @@ export default function useGarageScene(onProgress, onSpeedChange) {
     // ── Animation Loop ────────────────────────────────────────
     let frameId;
     const clock = new THREE.Clock();
+    let hologramFinished = false;
 
     function animate() {
       frameId = requestAnimationFrame(animate);
-      if (lightingPulseEnabled) pulseAccentLights(lightsArr, clock.getElapsedTime());
+      const delta = clock.getDelta();
+      const elapsed = clock.getElapsedTime();
+      
+      if (lightingPulseEnabled) pulseAccentLights(lightsArr, elapsed);
 
       // ── Hologram Reveal Animation ─────────────────────────────
       if (carModel && carModel.userData.hologramUniforms) {
         const uniforms = carModel.userData.hologramUniforms;
-        uniforms.uTime.value = clock.getElapsedTime();
+        uniforms.uTime.value = elapsed;
         
         // Smoothly build the car from bottom up (-1.0 to 3.0)
         if (uniforms.uRevealY.value < 3.0) {
-          uniforms.uRevealY.value += 0.02; // Speed of the reveal
+          uniforms.uRevealY.value += 0.5 * delta; // Takes exactly 8 seconds to reveal (4.0 units / 0.5)
+        } else if (!hologramFinished) {
+          hologramFinished = true;
+          // Trigger the dramatic camera swing exactly when the car finishes materialising
+          apiRef.current.setCameraView('front');
         }
       }
 

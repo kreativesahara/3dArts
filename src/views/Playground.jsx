@@ -13,7 +13,7 @@ const Playground = () => {
   const [loadProgress, setLoadProgress] = useState(0);
   const [activeFeature, setActiveFeature] = useState(null);
   const [speedRatio, setSpeedRatio] = useState(0);
-  const [cameraView, setCameraView] = useState('drive');
+  const [cameraView, setCameraView] = useState('front');
 
   // Stable callback — avoids re-creating the hook effect
   const handleSpeed = useCallback((ratio) => setSpeedRatio(ratio), []);

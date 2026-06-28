@@ -4,31 +4,37 @@ import About from './views/About.jsx'
 import Contact from './views/Contact.jsx'
 import Playground from './views/Playground.jsx'
 import App from './App.jsx'
+import Layout from './components/Layout.jsx'
 import { createBrowserRouter, RouterProvider } from "react-router-dom";
 import './index.css'
 
 
 const router = createBrowserRouter([
   {
-    path: "/home",
-    element: <App />
-  },
-  {
-    path: "/playground",
-    element: <Playground /> 
-}
-    ,
-  { 
-    path: "/about",
-    element: <About /> 
-  },
-  { 
-    path: "/contact",
-    element: <Contact /> 
-  },
-  {
     path: "/",
-    element: <App />
+    element: <Layout />,
+    children: [
+      {
+        path: "/",
+        element: <App />,
+      },
+      {
+        path: "home",
+        element: <App />,
+      },
+      {
+        path: "playground",
+        element: <Playground />,
+      },
+      {
+        path: "about",
+        element: <About />,
+      },
+      {
+        path: "contact",
+        element: <Contact />,
+      },
+    ],
   },
 ]);
 
