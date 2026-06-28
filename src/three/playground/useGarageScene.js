@@ -170,8 +170,17 @@ export default function useGarageScene(onProgress, onSpeedChange) {
             break;
           case 'drive':
           default:
-            apiRef.current.cameraMode = 'follow';
-            isTransitioning = false;
+            // Calculate bonnet target for initial look
+            const bonnetOffset = new THREE.Vector3(0, 0, 2.8);
+            bonnetOffset.applyQuaternion(carModel.quaternion);
+            const bonnetLook = carModel.position.clone().add(bonnetOffset);
+            
+            // Offset for top right corner of the front garage wall
+            targetCamPos.set(carPos.x - 8.5, carPos.y + 6.0, carPos.z - 10.5);
+            targetCamLook.set(bonnetLook.x, bonnetLook.y + 0.5, bonnetLook.z);
+            apiRef.current.cameraMode = 'drive_transition';
+            apiRef.current.hasDriven = false;
+            isTransitioning = true;
             break;
         }
       };
@@ -265,7 +274,8 @@ export default function useGarageScene(onProgress, onSpeedChange) {
       // ── Driving Physics ─────────────────────────────────────
       if (carModel) {
         // Accelerate / Brake — only when driving
-        if (apiRef.current.cameraMode === 'follow') {
+        const isDriveMode = ['follow', 'drive_transition', 'chase_transition'].includes(apiRef.current.cameraMode);
+        if (isDriveMode) {
           if (keys.w) speed += acceleration;
           else if (keys.s) speed -= acceleration;
           else {
@@ -283,7 +293,7 @@ export default function useGarageScene(onProgress, onSpeedChange) {
         speed = THREE.MathUtils.clamp(speed, -maxSpeed / 2, maxSpeed);
 
         // Steering — only when driving
-        if (apiRef.current.cameraMode === 'follow') {
+        if (isDriveMode) {
           const turnSpeed = 0.02;
           if (keys.a && speed !== 0) steering += turnSpeed;
           else if (keys.d && speed !== 0) steering -= turnSpeed;
@@ -307,6 +317,15 @@ export default function useGarageScene(onProgress, onSpeedChange) {
           carWheels.forEach(wheel => wheel.rotateX(rotationAngle));
         }
 
+        // Trigger transition to chase cam if user starts driving from the corner
+        if (keys.w || keys.s || keys.a || keys.d) {
+           if (apiRef.current.cameraMode === 'drive_transition' || (apiRef.current.cameraMode === 'follow' && !apiRef.current.hasDriven)) {
+              apiRef.current.cameraMode = 'chase_transition';
+              apiRef.current.hasDriven = true;
+              isTransitioning = true;
+           }
+        }
+
         // Report speed to React
         if (onSpeedChange) onSpeedChange(Math.abs(speed) / maxSpeed);
 
@@ -319,10 +338,15 @@ export default function useGarageScene(onProgress, onSpeedChange) {
           camera.position.lerp(new THREE.Vector3(tx, carPos.y + turntableHeight, tz), 0.04);
           controls.target.lerp(new THREE.Vector3(carPos.x, carPos.y + 0.5, carPos.z), 0.04);
         } else if (apiRef.current.cameraMode === 'follow') {
+          // Calculate the bonnet position
+          const bonnetOffset = new THREE.Vector3(0, 0, 2.8);
+          bonnetOffset.applyQuaternion(carModel.quaternion);
+          const bonnetTarget = carModel.position.clone().add(bonnetOffset);
+          bonnetTarget.y += 0.5;
+
           const offset = new THREE.Vector3();
           offset.subVectors(camera.position, controls.target);
-          controls.target.copy(carModel.position);
-          controls.target.y = 0.4; // keep look target slightly above ground
+          controls.target.copy(bonnetTarget);
           
           // Move camera with car
           camera.position.copy(controls.target).add(offset);
@@ -336,8 +360,11 @@ export default function useGarageScene(onProgress, onSpeedChange) {
           if (camera.position.z < -camLimitZ) camera.position.z = -camLimitZ;
           
           // Collision Detection with Garage Walls
-          const limitX = 8.0;
-          const limitZ = 10.0;
+          // The car is scaled to 7.5 units long. Half length is 3.75.
+          // Wall boundaries are roughly X=8, Z=10. 
+          // We subtract 3.75 so the origin stops before the bumper hits the wall.
+          const limitX = 8.0 - 3.75;
+          const limitZ = 10.0 - 3.75;
           let collision = false;
           
           if (carModel.position.x > limitX) { carModel.position.x = limitX; collision = true; }
@@ -362,6 +389,43 @@ export default function useGarageScene(onProgress, onSpeedChange) {
           
           // Stop transitioning if close enough
           if (camera.position.distanceTo(targetCamPos) < 0.01) {
+            isTransitioning = false;
+          }
+        } else if (apiRef.current.cameraMode === 'drive_transition' && isTransitioning) {
+          // Dynamically compute the corner target relative to the moving car
+          const dynamicTarget = new THREE.Vector3(carModel.position.x - 8.5, carModel.position.y + 6.0, carModel.position.z - 10.5);
+          
+          const bonnetOffset = new THREE.Vector3(0, 0, 2.8);
+          bonnetOffset.applyQuaternion(carModel.quaternion);
+          const dynamicLook = carModel.position.clone().add(bonnetOffset);
+          dynamicLook.y += 0.5;
+
+          // Lerp camera to the drive mode start position
+          camera.position.lerp(dynamicTarget, 0.05);
+          controls.target.lerp(dynamicLook, 0.05);
+          
+          // Once it reaches the corner offset, switch to follow mode
+          if (camera.position.distanceTo(dynamicTarget) < 0.1) {
+            apiRef.current.cameraMode = 'follow';
+            isTransitioning = false;
+          }
+        } else if (apiRef.current.cameraMode === 'chase_transition' && isTransitioning) {
+          // Snap camera to follow behind the car once the user starts driving
+          // Lifted up to Y=8.0 and Z=13.0 to give an exact 30-degree elevation angle viewing the bonnet
+          const idealOffset = new THREE.Vector3(0, 8.0, 13.0);
+          idealOffset.applyQuaternion(carModel.quaternion);
+          const dynamicTarget = carModel.position.clone().add(idealOffset);
+          
+          const bonnetOffset = new THREE.Vector3(0, 0, 2.8);
+          bonnetOffset.applyQuaternion(carModel.quaternion);
+          const dynamicLook = carModel.position.clone().add(bonnetOffset);
+          dynamicLook.y += 0.5;
+          
+          camera.position.lerp(dynamicTarget, 0.05);
+          controls.target.lerp(dynamicLook, 0.05);
+          
+          if (camera.position.distanceTo(dynamicTarget) < 0.2) {
+            apiRef.current.cameraMode = 'follow';
             isTransitioning = false;
           }
         }
