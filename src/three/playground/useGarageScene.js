@@ -276,14 +276,14 @@ export default function useGarageScene(onProgress, onSpeedChange) {
 
         // Steering — only when driving
         if (apiRef.current.cameraMode === 'follow') {
-          const turnSpeed = 0.04;
+          const turnSpeed = 0.02;
           if (keys.a && speed !== 0) steering += turnSpeed;
           else if (keys.d && speed !== 0) steering -= turnSpeed;
           else steering *= 0.8;
         } else {
           steering *= 0.8; // auto-centre when not driving
         }
-        steering = THREE.MathUtils.clamp(steering, -0.6, 0.6);
+        steering = THREE.MathUtils.clamp(steering, -0.3, 0.3);
 
         // Apply movement
         const dir = speed > 0 ? 1 : (speed < 0 ? -1 : 0);
