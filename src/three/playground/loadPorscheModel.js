@@ -31,8 +31,9 @@ export default function loadPorscheModel(scene, onProgress) {
         model.position.z = -center.z;
         model.rotation.set(0, Math.PI, 0);
 
-        // Identify wheels for animation
+        // Identify wheels for animation and body material for color changes
         const wheels = [];
+        let bodyMaterial = null;
 
         // Hologram Transition Uniforms
         const hologramUniforms = {
@@ -105,17 +106,27 @@ export default function loadPorscheModel(scene, onProgress) {
               };
             }
           }
-          // Identify parts that should rotate when driving
+          // Identify parts that should rotate when driving and body paint
           if (child.name) {
             const name = child.name.toLowerCase();
             if ((name.includes('wheel') || name.includes('rim') || name.includes('tire') || name.includes('tyre')) && !name.includes('steer') && !name.includes('caliper') && !name.includes('brake')) {
               wheels.push(child);
             }
           }
+          
+          // Try to identify the body paint material
+          if (child.material && child.material.name) {
+            const matName = child.material.name.toLowerCase();
+            if (matName.includes('paint') || matName.includes('body') || matName.includes('exterior')) {
+              bodyMaterial = child.material;
+            }
+          }
         });
 
+        // If we couldn't find it by name, just guess the largest mesh's material or leave it null.
+        
         scene.add(model);
-        resolve({ model, wheels });
+        resolve({ model, wheels, bodyMaterial });
       },
       (xhr) => {
         if (onProgress && xhr.total > 0) {

@@ -13,6 +13,11 @@ import { pulseAccentLights } from './lightingEffects';
    ───────────────────────────────────────────────────────────── */
 export default function useGarageScene(onProgress) {
   const canvasRef = useRef(null);
+  const apiRef = useRef({
+    setCarColor: () => {},
+    setCameraView: () => {},
+    cameraMode: 'follow', // 'follow' or 'fixed'
+  });
 
   useEffect(() => {
     // ── Core Setup ────────────────────────────────────────────
@@ -76,6 +81,12 @@ export default function useGarageScene(onProgress) {
     
     let carModel = null;
     let carWheels = [];
+    let carBodyMaterial = null;
+
+    // ── Camera Transition State ───────────────────────────────
+    const targetCamPos = new THREE.Vector3();
+    const targetCamLook = new THREE.Vector3();
+    let isTransitioning = false;
 
     const onKeyDown = (e) => {
       const key = e.key.toLowerCase();
@@ -101,10 +112,60 @@ export default function useGarageScene(onProgress) {
     window.addEventListener('keyup', onKeyUp);
 
     // ── Load Porsche 911 ──────────────────────────────────────
-    loadPorscheModel(scene, onProgress).then(({ model, wheels }) => {
+    loadPorscheModel(scene, onProgress).then(({ model, wheels, bodyMaterial }) => {
       carModel = model;
       carWheels = wheels;
+      carBodyMaterial = bodyMaterial;
       if (onProgress) onProgress(100);
+
+      // Define API methods once model is loaded
+      apiRef.current.setCarColor = (hex) => {
+        if (carBodyMaterial) {
+          carBodyMaterial.color.setHex(hex);
+        }
+      };
+
+      apiRef.current.setCameraView = (viewName) => {
+        if (!carModel) return;
+        apiRef.current.cameraMode = 'fixed';
+        isTransitioning = true;
+        
+        // Base positions relative to car
+        const carPos = carModel.position;
+        
+        switch (viewName) {
+          case 'front':
+            targetCamPos.set(carPos.x, carPos.y + 1.2, carPos.z + 7.5);
+            targetCamLook.set(carPos.x, carPos.y + 0.5, carPos.z);
+            break;
+          case 'side':
+            targetCamPos.set(carPos.x + 7.5, carPos.y + 1.2, carPos.z);
+            targetCamLook.set(carPos.x, carPos.y + 0.5, carPos.z);
+            break;
+          case 'rear':
+            targetCamPos.set(carPos.x, carPos.y + 1.8, carPos.z - 7.5);
+            targetCamLook.set(carPos.x, carPos.y + 0.5, carPos.z);
+            break;
+          case 'top':
+            targetCamPos.set(carPos.x, carPos.y + 9, carPos.z);
+            targetCamLook.set(carPos.x, carPos.y, carPos.z);
+            break;
+          case 'drive':
+          default:
+            apiRef.current.cameraMode = 'follow';
+            isTransitioning = false;
+            break;
+        }
+      };
+
+      // focusFeature: fly camera to an exact world position and look-at point
+      apiRef.current.focusFeature = (camPos, lookAtPos) => {
+        apiRef.current.cameraMode = 'fixed';
+        isTransitioning = true;
+        targetCamPos.set(camPos.x, camPos.y, camPos.z);
+        targetCamLook.set(lookAtPos.x, lookAtPos.y, lookAtPos.z);
+      };
+
     }).catch(err => console.error(err));
 
     controls.update();
@@ -180,43 +241,54 @@ export default function useGarageScene(onProgress) {
           });
         }
 
-        // Camera Follow
-        const offset = new THREE.Vector3();
-        offset.subVectors(camera.position, controls.target);
-        controls.target.copy(carModel.position);
-        controls.target.y = 0.4; // keep look target slightly above ground
-        
-        // Move camera with car
-        camera.position.copy(controls.target).add(offset);
-
-        // Camera Collision with Walls (prevent clipping outside)
-        const camLimitX = 8.5;
-        const camLimitZ = 10.5;
-        if (camera.position.x > camLimitX) camera.position.x = camLimitX;
-        if (camera.position.x < -camLimitX) camera.position.x = -camLimitX;
-        if (camera.position.z > camLimitZ) camera.position.z = camLimitZ;
-        if (camera.position.z < -camLimitZ) camera.position.z = -camLimitZ;
-        
-        // Collision Detection with Garage Walls
-        const limitX = 8.0;
-        const limitZ = 10.0;
-        let collision = false;
-        
-        if (carModel.position.x > limitX) { carModel.position.x = limitX; collision = true; }
-        if (carModel.position.x < -limitX) { carModel.position.x = -limitX; collision = true; }
-        if (carModel.position.z > limitZ) { carModel.position.z = limitZ; collision = true; }
-        if (carModel.position.z < -limitZ) { carModel.position.z = -limitZ; collision = true; }
-        
-        if (collision) {
-          // Bounce effect: reverse speed and dampen it heavily
-          speed = -speed * 0.4;
-          // Small camera bump
-          camera.position.y += (Math.random() - 0.5) * 0.3;
-          camera.position.x += (Math.random() - 0.5) * 0.3;
+        // Camera Follow or Fixed View
+        if (apiRef.current.cameraMode === 'follow') {
+          const offset = new THREE.Vector3();
+          offset.subVectors(camera.position, controls.target);
+          controls.target.copy(carModel.position);
+          controls.target.y = 0.4; // keep look target slightly above ground
+          
+          // Move camera with car
+          camera.position.copy(controls.target).add(offset);
+  
+          // Camera Collision with Walls (prevent clipping outside)
+          const camLimitX = 8.5;
+          const camLimitZ = 10.5;
+          if (camera.position.x > camLimitX) camera.position.x = camLimitX;
+          if (camera.position.x < -camLimitX) camera.position.x = -camLimitX;
+          if (camera.position.z > camLimitZ) camera.position.z = camLimitZ;
+          if (camera.position.z < -camLimitZ) camera.position.z = -camLimitZ;
+          
+          // Collision Detection with Garage Walls
+          const limitX = 8.0;
+          const limitZ = 10.0;
+          let collision = false;
+          
+          if (carModel.position.x > limitX) { carModel.position.x = limitX; collision = true; }
+          if (carModel.position.x < -limitX) { carModel.position.x = -limitX; collision = true; }
+          if (carModel.position.z > limitZ) { carModel.position.z = limitZ; collision = true; }
+          if (carModel.position.z < -limitZ) { carModel.position.z = -limitZ; collision = true; }
+          
+          if (collision) {
+            // Bounce effect: reverse speed and dampen it heavily
+            speed = -speed * 0.4;
+            // Small camera bump
+            camera.position.y += (Math.random() - 0.5) * 0.3;
+            camera.position.x += (Math.random() - 0.5) * 0.3;
+          }
+          
+          // Move camera with car (again after bounce)
+          camera.position.copy(controls.target).add(offset);
+        } else if (apiRef.current.cameraMode === 'fixed' && isTransitioning) {
+          // Lerp camera to target
+          camera.position.lerp(targetCamPos, 0.05);
+          controls.target.lerp(targetCamLook, 0.05);
+          
+          // Stop transitioning if close enough
+          if (camera.position.distanceTo(targetCamPos) < 0.01) {
+            isTransitioning = false;
+          }
         }
-        
-        // Move camera with car
-        camera.position.copy(controls.target).add(offset);
       }
 
       controls.update();
@@ -247,5 +319,5 @@ export default function useGarageScene(onProgress) {
     };
   }, []);
 
-  return canvasRef;
+  return { canvasRef, api: apiRef };
 }
