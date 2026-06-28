@@ -9,6 +9,7 @@ const vertexShader = `
   uniform float uTime;
   uniform vec2  uMouse;      // -1..1 normalised screen coords
   uniform float uMouseStrength;
+  uniform float uFlipY;      // 1.0 for floor, -1.0 for ceiling
 
   varying float vElevation;
   varying vec2  vUv;
@@ -51,7 +52,7 @@ const vertexShader = `
     float ripple = uMouseStrength * sin(dist * 0.5 - uTime * 3.0) * exp(-dist * 0.08) * 3.5;
 
     float elevation = n1 + n2 + ripple;
-    modelPos.y += elevation;
+    modelPos.y += elevation * uFlipY;
 
     vElevation = elevation;
 
@@ -122,7 +123,7 @@ const InteractiveBackground = () => {
     window.addEventListener('mousemove', onMouseMove);
 
     /* ──────────────────────────────────────────
-       LAYER 1 — Displaced grid terrain
+       LAYER 1 — Displaced grid terrain (Floor and Ceiling)
        ────────────────────────────────────────── */
     const gridGeo = new THREE.PlaneGeometry(60, 44, 90, 66);
     gridGeo.rotateX(-Math.PI / 2);
@@ -133,10 +134,10 @@ const InteractiveBackground = () => {
       uMouseStrength: { value: 0 },
     };
 
-    const gridMat = new THREE.ShaderMaterial({
+    const gridMatFloor = new THREE.ShaderMaterial({
       vertexShader,
       fragmentShader,
-      uniforms: gridUniforms,
+      uniforms: { ...gridUniforms, uFlipY: { value: 1.0 } },
       transparent: true,
       wireframe: true,
       side: THREE.DoubleSide,
@@ -144,8 +145,39 @@ const InteractiveBackground = () => {
       blending: THREE.AdditiveBlending,
     });
 
-    const grid = new THREE.Mesh(gridGeo, gridMat);
-    scene.add(grid);
+    const gridFloor = new THREE.Mesh(gridGeo, gridMatFloor);
+    scene.add(gridFloor);
+
+    const gridMatCeiling = new THREE.ShaderMaterial({
+      vertexShader,
+      fragmentShader,
+      uniforms: { ...gridUniforms, uFlipY: { value: -1.0 } },
+      transparent: true,
+      wireframe: true,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+
+    const gridCeiling = new THREE.Mesh(gridGeo, gridMatCeiling);
+    gridCeiling.position.y = 36; // Place high above camera (cam base is Y=18)
+    scene.add(gridCeiling);
+
+    const gridMatFooter = new THREE.ShaderMaterial({
+      vertexShader,
+      fragmentShader,
+      uniforms: { ...gridUniforms, uFlipY: { value: 1.0 } },
+      transparent: true,
+      wireframe: true,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+
+    const gridFooter = new THREE.Mesh(gridGeo, gridMatFooter);
+    gridFooter.position.y = -36; // Place below current floor
+    gridFooter.position.z = -72; // Shift deeper in Z to match camera dive
+    scene.add(gridFooter);
 
     /* ──────────────────────────────────────────
        LAYER 2 — Floating wireframe icosahedra
@@ -242,6 +274,13 @@ const InteractiveBackground = () => {
     const clock = new THREE.Clock();
     let raf;
 
+    /* ── Scroll tracking ── */
+    let scrollY = window.scrollY;
+    const onScroll = () => {
+      scrollY = window.scrollY;
+    };
+    window.addEventListener('scroll', onScroll);
+
     // Camera base position
     const camBase = new THREE.Vector3(0, 18, 28);
     const camTarget = new THREE.Vector3();
@@ -260,14 +299,15 @@ const InteractiveBackground = () => {
       gridUniforms.uMouse.value.set(mouse.x, mouse.y);
       gridUniforms.uMouseStrength.value = mouseStrength;
 
-      // Camera parallax — tilts gently toward mouse
+      // Camera parallax — tilts gently toward mouse AND dives based on scroll
+      const scrollFactor = scrollY * 0.0015; // Adjusted to be slower
       camTarget.set(
         camBase.x + mouse.x * 3,
-        camBase.y - mouse.y * 1.5,
-        camBase.z
+        camBase.y - mouse.y * 1.5 - scrollFactor * 4.0, // Camera moves down
+        camBase.z - scrollFactor * 8.0                  // Camera flies forward
       );
       camera.position.lerp(camTarget, 0.04);
-      camera.lookAt(0, 0, 0);
+      camera.lookAt(0, scrollFactor * 2.0, 0); // Tilt camera slightly up as we go down
 
       // Stars slow rotation
       stars.rotation.y = t * 0.015;
@@ -288,12 +328,15 @@ const InteractiveBackground = () => {
 
     /* ── Cleanup ── */
     return () => {
+      window.removeEventListener('scroll', onScroll);
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('resize', onResize);
       cancelAnimationFrame(raf);
       if (mount.contains(renderer.domElement)) mount.removeChild(renderer.domElement);
       gridGeo.dispose();
-      gridMat.dispose();
+      gridMatFloor.dispose();
+      gridMatCeiling.dispose();
+      gridMatFooter.dispose();
       starGeo.dispose();
       starMat.dispose();
       floaters.forEach(({ mesh }) => {
@@ -310,6 +353,7 @@ const InteractiveBackground = () => {
       className="absolute inset-0 w-full h-full z-0 overflow-hidden"
       style={{
         pointerEvents: 'none',
+        transform: 'translateY(-100vh)',
         maskImage: 'linear-gradient(to bottom, transparent 0%, black 6%, black 94%, transparent 100%)',
         WebkitMaskImage: 'linear-gradient(to bottom, transparent 0%, black 6%, black 94%, transparent 100%)',
       }}

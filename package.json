@@ -12,6 +12,7 @@
   "dependencies": {
     "animationwebsite": "file:",
     "framer-motion": "^12.38.0",
+    "lenis": "^1.3.25",
     "nodemailer": "^6.9.14",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",

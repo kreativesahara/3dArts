@@ -11,6 +11,9 @@ import CustomPointer from './components/CustomPointer';
 import InteractiveBackground from './components/InteractiveBackground';
 import servicesData from '../data/services.json';
 
+import Lenis from 'lenis';
+import 'lenis/dist/lenis.css';
+
 /* ─────────────────────────────────────────────────────────────
    ANIMATED STAT COUNTER
    ───────────────────────────────────────────────────────────── */
@@ -164,6 +167,35 @@ const RevealSection = ({ children, className = '', delay = 0 }) => {
    APP
    ───────────────────────────────────────────────────────────── */
 function App() {
+  const [heroTilt, setHeroTilt] = useState({ x: 0, y: 0 });
+
+  const handleHeroMouseMove = (e) => {
+    const { innerWidth, innerHeight } = window;
+    // Calculate normalized mouse position (-1 to 1) and scale for tilt angle
+    const x = (e.clientX / innerWidth - 0.5) * 15;
+    const y = (e.clientY / innerHeight - 0.5) * -15;
+    setHeroTilt({ x: y, y: x });
+  };
+
+  useEffect(() => {
+    const lenis = new Lenis({
+      duration: 1.2,
+      easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
+      smooth: true,
+      smoothTouch: false,
+    });
+
+    function raf(time) {
+      lenis.raf(time);
+      requestAnimationFrame(raf);
+    }
+    requestAnimationFrame(raf);
+
+    return () => {
+      lenis.destroy();
+    };
+  }, []);
+
   return (
     <div className="min-h-screen bg-bg-primary overflow-x-hidden cursor-none md:cursor-auto">
       <CustomPointer />
@@ -174,8 +206,11 @@ function App() {
           ══════════════════════════════════════════════════════ */}
       <header
         id="hero"
+        onMouseMove={handleHeroMouseMove}
+        onMouseLeave={() => setHeroTilt({ x: 0, y: 0 })}
         className="relative min-h-screen flex items-center justify-center overflow-hidden dot-grid-bg"
         style={{
+          perspective: 1200,
           background: `
             radial-gradient(ellipse 80% 60% at 50% 0%, rgba(108,99,255,0.12) 0%, transparent 70%),
             radial-gradient(ellipse 60% 40% at 80% 80%, rgba(0,212,255,0.08) 0%, transparent 60%),
@@ -208,7 +243,12 @@ function App() {
         </div>
 
         {/* Hero content */}
-        <article className="relative z-10 flex flex-col items-center text-center gap-6 px-6 pt-24">
+        <motion.article 
+          animate={{ rotateX: heroTilt.x, rotateY: heroTilt.y }}
+          transition={{ type: 'spring', stiffness: 100, damping: 30 }}
+          className="relative z-10 flex flex-col items-center text-center gap-6 px-6 pt-24 transform-gpu"
+          style={{ transformStyle: 'preserve-3d' }}
+        >
           {/* Eyebrow tag */}
           <motion.div
             initial={{ opacity: 0, y: -16 }}
@@ -260,7 +300,7 @@ function App() {
               View Work ↓
             </a>
           </motion.div>
-        </article>
+        </motion.article>
 
         {/* Scroll indicator */}
         <div className="absolute bottom-10 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 scroll-bounce z-10">
