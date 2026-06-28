@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { motion, useInView } from 'framer-motion';
+import { motion, useInView, AnimatePresence } from 'framer-motion';
 import ProfileImage from '../assets/kiogora_profile.png';
 
 /* ─────────────────────────────────────────────────────────────
@@ -23,11 +23,6 @@ const CAREER = [
   {
     year: '2024 — 2025',
     role: 'Data Annotation Specialist',
-    org: 'Avala AI · San Francisco (Remote)',
-    accent: '#a855f7',
-    icon: '🤖',
-  },
-  {
     year: '2023 — Present',
     role: 'Founder & Manager',
     org: 'Kreativ Sahara',
@@ -126,8 +121,10 @@ const ProfileCard = () => {
   const cardRef = useRef(null);
   const isInView = useInView(cardRef, { once: true, margin: '-60px' });
   const [tilt, setTilt] = useState({ x: 0, y: 0 });
+  const [isHovered, setIsHovered] = useState(false);
 
   const handleMouseMove = (e) => {
+    setIsHovered(true);
     const rect = e.currentTarget.getBoundingClientRect();
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
@@ -136,7 +133,10 @@ const ProfileCard = () => {
     setTilt({ x: dy * -6, y: dx * 6 });
   };
 
-  const handleMouseLeave = () => setTilt({ x: 0, y: 0 });
+  const handleMouseLeave = () => {
+    setIsHovered(false);
+    setTilt({ x: 0, y: 0 });
+  };
 
   return (
     <motion.div
@@ -152,7 +152,7 @@ const ProfileCard = () => {
       {/* Tilt wrapper */}
       <motion.div
         animate={{ rotateX: tilt.x, rotateY: tilt.y }}
-        transition={{ type: 'spring', stiffness: 200, damping: 20 }}
+        transition={{ type: 'spring', stiffness: 100, damping: 30 }}
         onMouseMove={handleMouseMove}
         onMouseLeave={handleMouseLeave}
         className="relative rounded-2xl overflow-hidden border border-border-color bg-surface-glass backdrop-blur-xl cursor-default"
@@ -202,6 +202,31 @@ const ProfileCard = () => {
             className="relative z-10 w-full h-auto object-contain object-bottom block"
             style={{ maxHeight: '340px', filter: 'drop-shadow(0 0 24px rgba(108,99,255,0.35)) drop-shadow(0 8px 32px rgba(0,0,0,0.7))' }}
           />
+
+          {/* Beamer / Barcode Scanline Effect (Active when not hovered) */}
+          <AnimatePresence>
+            {!isHovered && (
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.5 }}
+                className="absolute inset-0 z-30 pointer-events-none overflow-hidden"
+              >
+                <motion.div
+                  animate={{ y: ["-20px", "360px", "-20px"] }}
+                  transition={{ duration: 6, ease: "linear", repeat: Infinity }}
+                  className="w-full h-[2px] bg-accent-primary"
+                  style={{
+                    boxShadow: '0 0 20px 2px rgba(108,99,255, 0.8), 0 0 8px 1px rgba(0,212,255, 0.9)',
+                    opacity: 0.8,
+                    maskImage: 'linear-gradient(to right, black 0%, transparent 40%, transparent 60%, black 100%)',
+                    WebkitMaskImage: 'linear-gradient(to right, black 0%, transparent 40%, transparent 60%, black 100%)',
+                  }}
+                />
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {/* HUD corner marks */}
           {[

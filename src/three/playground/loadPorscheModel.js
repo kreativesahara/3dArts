@@ -105,9 +105,12 @@ export default function loadPorscheModel(scene, onProgress) {
               };
             }
           }
-          // Assuming wheels have 'wheel' in their name
-          if (child.name && child.name.toLowerCase().includes('wheel')) {
-            wheels.push(child);
+          // Identify parts that should rotate when driving
+          if (child.name) {
+            const name = child.name.toLowerCase();
+            if ((name.includes('wheel') || name.includes('rim') || name.includes('tire') || name.includes('tyre')) && !name.includes('steer') && !name.includes('caliper') && !name.includes('brake')) {
+              wheels.push(child);
+            }
           }
         });
 
