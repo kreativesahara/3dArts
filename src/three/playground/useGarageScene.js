@@ -11,7 +11,7 @@ import { pulseAccentLights } from './lightingEffects';
    Sets up, animates and tears down the garage scene on a
    canvas. Returns the ref to attach to a <canvas>.
    ───────────────────────────────────────────────────────────── */
-export default function useGarageScene() {
+export default function useGarageScene(onProgress) {
   const canvasRef = useRef(null);
 
   useEffect(() => {
@@ -44,11 +44,9 @@ export default function useGarageScene() {
     controls.minPolarAngle = 0.2;
     controls.target.set(0, 0.4, 0);
 
-    // Pan limits
+    // Pan limits (Disabled tight limits so user can drive around, added soft boundaries in animate)
     controls.addEventListener('change', () => {
-      const limit = 4;
-      controls.target.x = THREE.MathUtils.clamp(controls.target.x, -limit, limit);
-      controls.target.z = THREE.MathUtils.clamp(controls.target.z, -limit, limit);
+      // Just clamp Y to keep it above ground
       controls.target.y = THREE.MathUtils.clamp(controls.target.y, -0.3, 2.5);
     });
 
@@ -68,8 +66,46 @@ export default function useGarageScene() {
     const garageAssets = buildGarage(scene);
     const lightsArr = buildLighting(scene);
 
+    // ── Vehicle Physics State ─────────────────────────────────
+    const keys = { w: false, a: false, s: false, d: false, up: false, down: false, left: false, right: false };
+    let speed = 0;
+    const maxSpeed = 0.3;
+    const acceleration = 0.005;
+    const friction = 0.002;
+    let steering = 0;
+    
+    let carModel = null;
+    let carWheels = [];
+
+    const onKeyDown = (e) => {
+      const key = e.key.toLowerCase();
+      if (keys.hasOwnProperty(key) || key.startsWith('arrow')) {
+        if (key === 'w' || key === 'arrowup') keys.w = true;
+        if (key === 's' || key === 'arrowdown') keys.s = true;
+        if (key === 'a' || key === 'arrowleft') keys.a = true;
+        if (key === 'd' || key === 'arrowright') keys.d = true;
+      }
+    };
+
+    const onKeyUp = (e) => {
+      const key = e.key.toLowerCase();
+      if (keys.hasOwnProperty(key) || key.startsWith('arrow')) {
+        if (key === 'w' || key === 'arrowup') keys.w = false;
+        if (key === 's' || key === 'arrowdown') keys.s = false;
+        if (key === 'a' || key === 'arrowleft') keys.a = false;
+        if (key === 'd' || key === 'arrowright') keys.d = false;
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+
     // ── Load Porsche 911 ──────────────────────────────────────
-    loadPorscheModel(scene);
+    loadPorscheModel(scene, onProgress).then(({ model, wheels }) => {
+      carModel = model;
+      carWheels = wheels;
+      if (onProgress) onProgress(100);
+    }).catch(err => console.error(err));
 
     controls.update();
 
@@ -80,6 +116,109 @@ export default function useGarageScene() {
     function animate() {
       frameId = requestAnimationFrame(animate);
       pulseAccentLights(lightsArr, clock.getElapsedTime());
+
+      // ── Hologram Reveal Animation ─────────────────────────────
+      if (carModel && carModel.userData.hologramUniforms) {
+        const uniforms = carModel.userData.hologramUniforms;
+        uniforms.uTime.value = clock.getElapsedTime();
+        
+        // Smoothly build the car from bottom up (-1.0 to 3.0)
+        if (uniforms.uRevealY.value < 3.0) {
+          uniforms.uRevealY.value += 0.02; // Speed of the reveal
+        }
+      }
+
+      // ── Driving Physics ─────────────────────────────────────
+      if (carModel) {
+        // Accelerate / Brake
+        if (keys.w) speed += acceleration;
+        else if (keys.s) speed -= acceleration;
+        else {
+          // Friction
+          if (speed > 0) {
+            speed -= friction;
+            if (speed < 0) speed = 0;
+          } else if (speed < 0) {
+            speed += friction;
+            if (speed > 0) speed = 0;
+          }
+        }
+        
+        // Clamp speed
+        speed = THREE.MathUtils.clamp(speed, -maxSpeed / 2, maxSpeed);
+
+        // Steering
+        const turnSpeed = 0.04;
+        if (keys.a && speed !== 0) {
+          steering += turnSpeed;
+        } else if (keys.d && speed !== 0) {
+          steering -= turnSpeed;
+        } else {
+          // auto-center steering loosely
+          steering *= 0.8; 
+        }
+        steering = THREE.MathUtils.clamp(steering, -0.6, 0.6);
+
+        // Apply movement
+        // When going backwards, steering is inverted
+        const dir = speed > 0 ? 1 : (speed < 0 ? -1 : 0);
+        carModel.rotation.y += steering * dir * (Math.abs(speed) / maxSpeed);
+
+        // Calculate velocity vector based on heading
+        const velocity = new THREE.Vector3(0, 0, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), carModel.rotation.y);
+        carModel.position.add(velocity.multiplyScalar(speed));
+
+        // Animate wheels
+        if (carWheels && carWheels.length > 0) {
+          const wheelCircumference = 2 * Math.PI * 0.35; // approx radius
+          const rotationAngle = (speed / wheelCircumference) * Math.PI * 2;
+          
+          carWheels.forEach(wheel => {
+            // Spin wheels
+            wheel.rotateX(rotationAngle);
+            // We could also apply steering angle to front wheels if we identified them
+          });
+        }
+
+        // Camera Follow
+        const offset = new THREE.Vector3();
+        offset.subVectors(camera.position, controls.target);
+        controls.target.copy(carModel.position);
+        controls.target.y = 0.4; // keep look target slightly above ground
+        
+        // Move camera with car
+        camera.position.copy(controls.target).add(offset);
+
+        // Camera Collision with Walls (prevent clipping outside)
+        const camLimitX = 8.5;
+        const camLimitZ = 10.5;
+        if (camera.position.x > camLimitX) camera.position.x = camLimitX;
+        if (camera.position.x < -camLimitX) camera.position.x = -camLimitX;
+        if (camera.position.z > camLimitZ) camera.position.z = camLimitZ;
+        if (camera.position.z < -camLimitZ) camera.position.z = -camLimitZ;
+        
+        // Collision Detection with Garage Walls
+        const limitX = 8.0;
+        const limitZ = 10.0;
+        let collision = false;
+        
+        if (carModel.position.x > limitX) { carModel.position.x = limitX; collision = true; }
+        if (carModel.position.x < -limitX) { carModel.position.x = -limitX; collision = true; }
+        if (carModel.position.z > limitZ) { carModel.position.z = limitZ; collision = true; }
+        if (carModel.position.z < -limitZ) { carModel.position.z = -limitZ; collision = true; }
+        
+        if (collision) {
+          // Bounce effect: reverse speed and dampen it heavily
+          speed = -speed * 0.4;
+          // Small camera bump
+          camera.position.y += (Math.random() - 0.5) * 0.3;
+          camera.position.x += (Math.random() - 0.5) * 0.3;
+        }
+        
+        // Move camera with car
+        camera.position.copy(controls.target).add(offset);
+      }
+
       controls.update();
       renderer.render(scene, camera);
     }
@@ -92,6 +231,8 @@ export default function useGarageScene() {
     // ── Cleanup ───────────────────────────────────────────────
     return () => {
       window.removeEventListener('resize', handleResize);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
       cancelAnimationFrame(frameId);
       controls.dispose();
       renderer.dispose();
