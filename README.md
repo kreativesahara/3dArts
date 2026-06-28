@@ -9,28 +9,85 @@ A premium, interactive portfolio showcasing high-end **3D Modeling**, **Characte
 
 ---
 
-## 🚀 WebGL & Animation Implementation
+## 🚀 WebGL & 3D Scene Architecture
 
-The core of this portfolio's interactivity is powered by **WebGL** and **Three.js**, ensuring high-performance 3D rendering directly in the browser.
+The core of this portfolio's interactivity is powered by **Three.js**, delivering cinematic real-time 3D rendering directly in the browser.
 
-### 1. Three.js Interactive Playground
-Located in the `/playground` route, this implementation features:
-- **Real-time Rendering**: A dedicated `WebGLRenderer` with anti-aliasing and alpha transparency for seamless UI integration.
-- **Dynamic Camera Control**: Perspective camera setup optimized for different viewing heights.
-- **Object Manipulation**: Direct interaction with 3D primitives, serving as a foundation for embedding complex Maya-exported GLTF/GLB models.
-- **Lifecycle Management**: Efficient scene disposal and window resizing logic to prevent memory leaks and ensure responsive 3D viewports.
+### 1. Interactive Garage Scene (`/playground`)
 
-### 2. Framer Motion Integration
-To bridge the gap between static UI and 3D space, we use **Framer Motion**:
-- **Laser-Typewriter Effects**: Advanced stagger animations that simulate high-tech scanning/typing.
-- **Micro-interactions**: Smooth transitions and hover states that mirror the fluidity of 3D animations.
-- **Scroll-triggered Reveals**: Dynamic entry animations for service cards and sections.
+The flagship feature — a fully realized 3D garage environment with a real **Porsche 911 GLB model**. Built as a modular Three.js pipeline:
+
+| Module | Responsibility |
+|---|---|
+| `useGarageScene.js` | React hook — wires up scene lifecycle, animation loop, resize handling & cleanup |
+| `buildGarage.js` | Procedurally constructs the garage environment (floor, walls, props) |
+| `buildLighting.js` | Sets up physically-based lighting rigs |
+| `lightingEffects.js` | `pulseAccentLights()` — drives animated neon accent glow on each frame |
+| `loadPorscheModel.js` | Async GLB loader for the Porsche 911 hero asset |
+| `createCamera.js` | Perspective camera factory with responsive resize logic |
+
+**Scene highlights:**
+- `ACESFilmic` tone-mapping & `PCFSoft` shadow maps for cinematic quality
+- `FogExp2` atmospheric depth
+- `OrbitControls` with damping, polar/pan limits — mouse & touch friendly
+- Responsive — pixel-ratio and camera FOV adapt to all screen widths
+- Full teardown on unmount (geometry/material disposal, RAF cancellation)
+
+### 2. Framer Motion UI Layer
+
+Bridges static UI with the 3D space:
+- **Typewriter Cursor** — character-by-character hero text reveal
+- **Laser Typewriter** — stagger-scan animation for the hero subtitle
+- **Micro-interactions** — hover states and scroll-triggered card reveals
 
 ### 3. High-Fidelity 3D Assets (FT. Maya)
-The portfolio is designed to showcase professional output from **Autodesk Maya**:
-- **2D & 3D Animation**: Specialized rendering techniques to preserve character detail and movement fluidity.
-- **Model Integration**: Support for GLB/GLTF formats with high-quality textures.
-- **Video Rendering**: Integration of pre-rendered 4K animation reels as backgrounds or embedded displays.
+
+| Asset | Size | Usage |
+|---|---|---|
+| `porche_911.glb` | ~11 MB | Hero car in the garage scene |
+| `porche_gt4.glb` | ~96 MB | Extended showcase asset |
+
+Assets are authored in **Autodesk Maya** and exported to GLB, preserving PBR materials and geometry detail.
+
+---
+
+## 🗂️ Project Structure
+
+```
+3DportfolioFTmaya/
+├── public/
+│   └── models/
+│       ├── porche_911.glb          # Porsche 911 — hero scene car
+│       └── porche_gt4.glb          # Porsche GT4 — showcase asset
+├── src/
+│   ├── App.jsx                     # Landing page (hero, services grid)
+│   ├── index.css                   # Global design tokens & utilities
+│   ├── components/
+│   │   ├── navbar/                 # Site navigation
+│   │   ├── clock/                  # Live clock widget
+│   │   ├── playground/
+│   │   │   ├── PlaygroundHeader.jsx    # Garage scene title overlay
+│   │   │   └── PlaygroundHUD.jsx       # Controls HUD overlay
+│   │   ├── Footer.jsx
+│   │   ├── ServiceCard.jsx
+│   │   └── TextEffects.jsx         # TypewriterCursor & LaserTypewriter
+│   ├── three/
+│   │   └── playground/
+│   │       ├── useGarageScene.js       # React hook — scene orchestrator
+│   │       ├── buildGarage.js          # Environment geometry builder
+│   │       ├── buildLighting.js        # PBR lighting setup
+│   │       ├── lightingEffects.js      # Animated accent lights
+│   │       ├── loadPorscheModel.js     # GLB async loader
+│   │       └── createCamera.js         # Camera factory + resize
+│   ├── views/
+│   │   ├── Playground.jsx          # /playground route — garage experience
+│   │   ├── About.jsx               # /about route
+│   │   └── Contact.jsx             # /contact route
+│   └── assets/
+│       └── animateone.gif          # Hero section animated background
+└── data/
+    └── services.json               # Services grid content
+```
 
 ---
 
@@ -38,18 +95,23 @@ The portfolio is designed to showcase professional output from **Autodesk Maya**
 
 The project follows a **Sleek Dark Mode / Glassmorphism** aesthetic:
 - **Typography**: Modern, geometric fonts (Inter/Outfit) for a premium feel.
-- **Color Palette**: Deep obsidian backgrounds with vibrant neon accents (Accent Primary: `#6c63ff`, Accent Secondary: High-contrast cyan).
-- **Glassmorphism**: Backdrop blur effects (`backdrop-blur-[20px]`) and semi-transparent surfaces (`bg-surface-glass`) for a sophisticated layered look.
+- **Color Palette**: Deep obsidian backgrounds `#0a0a0f` with vibrant neon accents (Accent Primary: `#6c63ff`, Accent Secondary: High-contrast cyan).
+- **Glassmorphism**: Backdrop blur effects and semi-transparent surfaces (`bg-surface-glass`) for a sophisticated layered look.
+- **3D Ambiance**: Scene fog (`FogExp2`) and pulsing accent lights extend the design system into the WebGL layer.
 
 ---
 
 ## 🛠️ Tech Stack
 
-- **Framework**: [React](https://reactjs.org/) with [Vite](https://vitejs.dev/) for ultra-fast builds.
-- **3D Engine**: [Three.js](https://threejs.org/) for WebGL implementations.
-- **Styling**: [Tailwind CSS](https://tailwindcss.com/) with customized design tokens.
-- **Animation**: [Framer Motion](https://www.framer.com/motion/) for UI logic.
-- **Routing**: [React Router](https://reactrouter.com/) for seamless page transitions.
+| Layer | Technology |
+|---|---|
+| Framework | React 18 + Vite 5 |
+| 3D Engine | Three.js `^0.167` + OrbitControls |
+| Styling | Tailwind CSS 3 (custom design tokens) |
+| Animation | Framer Motion 12 |
+| Routing | React Router DOM 6 |
+| Forms | React Hook Form |
+| Deployment | Vercel (`vercel.json` configured) |
 
 ---
 
@@ -77,6 +139,15 @@ The project follows a **Sleek Dark Mode / Glassmorphism** aesthetic:
    npm run build
    ```
 
+### Routes
+
+| Path | Description |
+|---|---|
+| `/` | Landing page — hero, services grid |
+| `/playground` | Interactive 3D garage scene (Porsche 911) |
+| `/about` | About & skills |
+| `/contact` | Contact form |
+
 ---
 
 ## 📄 License
@@ -84,4 +155,4 @@ This project is for portfolio display purposes. All 3D assets and animations are
 
 ---
 
-*“Bring your imagination to life through the power of 3D.”*
+*"Bring your imagination to life through the power of 3D."*
