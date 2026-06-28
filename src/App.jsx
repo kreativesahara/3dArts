@@ -7,6 +7,8 @@ import HeaderImage from './assets/animateone.gif';
 import Clock from './components/clock/Clock';
 import ServiceCard from './components/ServiceCard';
 import { TypewriterCursor, LaserTypewriter } from './components/TextEffects';
+import CustomPointer from './components/CustomPointer';
+import InteractiveBackground from './components/InteractiveBackground';
 import servicesData from '../data/services.json';
 
 /* ─────────────────────────────────────────────────────────────
@@ -117,10 +119,13 @@ const ROW2 = ['Autodesk Maya', 'GLTF / GLB', 'Blender', 'GSAP', 'OrbitControls',
 const MarqueeRow = ({ items, reverse = false }) => {
   const doubled = [...items, ...items];
   return (
-    <div className="overflow-hidden w-full py-2 relative">
-      {/* fade edges */}
-      <div className="absolute left-0 top-0 h-full w-16 bg-gradient-to-r from-bg-primary to-transparent z-10 pointer-events-none" />
-      <div className="absolute right-0 top-0 h-full w-16 bg-gradient-to-l from-bg-primary to-transparent z-10 pointer-events-none" />
+    <div 
+      className="overflow-hidden w-full py-2 relative"
+      style={{
+        maskImage: 'linear-gradient(to right, transparent, black 10%, black 90%, transparent)',
+        WebkitMaskImage: 'linear-gradient(to right, transparent, black 10%, black 90%, transparent)',
+      }}
+    >
       <div className={`flex gap-3 whitespace-nowrap ${reverse ? 'marquee-track-right' : 'marquee-track-left'}`}>
         {doubled.map((tech, i) => (
           <span
@@ -160,7 +165,8 @@ const RevealSection = ({ children, className = '', delay = 0 }) => {
    ───────────────────────────────────────────────────────────── */
 function App() {
   return (
-    <div className="min-h-screen bg-bg-primary overflow-x-hidden">
+    <div className="min-h-screen bg-bg-primary overflow-x-hidden cursor-none md:cursor-auto">
+      <CustomPointer />
       <Navbar />
 
       {/* ══════════════════════════════════════════════════════
@@ -267,8 +273,14 @@ function App() {
       </header>
 
       {/* ══════════════════════════════════════════════════════
-          § 2 — ABOUT STRIP  (stat counters + clock)
+          WRAPPER FOR 3D BACKGROUND (Covers Sec 2 to Sec 6)
           ══════════════════════════════════════════════════════ */}
+      <div className="relative">
+        <InteractiveBackground />
+
+        {/* ══════════════════════════════════════════════════════
+            § 2 — ABOUT STRIP  (stat counters + clock)
+            ══════════════════════════════════════════════════════ */}
       <RevealSection className="w-full py-16 px-6" delay={0}>
         <div className="max-w-[900px] mx-auto">
           {/* Stats row */}
@@ -297,9 +309,9 @@ function App() {
 
         <div className="max-w-[1100px] mx-auto grid grid-cols-1 md:grid-cols-3 gap-6">
           {INTERESTS.map((item, i) => (
-            <RevealSection key={item.id} delay={i * 0.12}>
+            <RevealSection key={item.id} delay={i * 0.12} className="h-full">
               <div
-                className="interest-card-scan group relative flex flex-col gap-5 p-8 rounded-2xl bg-surface-glass backdrop-blur-md border border-border-color overflow-hidden cursor-default transition-all duration-base hover:-translate-y-2"
+                className="interest-card-scan group relative flex flex-col gap-5 p-8 rounded-2xl bg-surface-glass backdrop-blur-md border border-border-color overflow-hidden cursor-default transition-all duration-base hover:-translate-y-2 h-full"
                 style={{
                   '--scan-color': item.accent,
                   color: item.accent,
@@ -353,12 +365,12 @@ function App() {
       {/* ══════════════════════════════════════════════════════
           § 4 — TECH MARQUEE
           ══════════════════════════════════════════════════════ */}
-      <RevealSection className="py-16 overflow-hidden" delay={0}>
+      <RevealSection className="py-16 overflow-hidden bg-[rgba(18,18,26,0.65)] backdrop-blur-xl border-y border-border-color shadow-[0_0_80px_rgba(0,0,0,0.5)] my-10" delay={0}>
         <div className="text-center mb-10">
           <span className="font-mono text-xs text-accent-secondary uppercase tracking-[0.2em]">The stack</span>
           <h2 className="text-[clamp(1.5rem,3.5vw,2.5rem)] font-extrabold text-text-primary mt-2">Tools &amp; Technologies</h2>
         </div>
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-3 max-w-[1400px] mx-auto">
           <MarqueeRow items={ROW1} reverse={false} />
           <MarqueeRow items={ROW2} reverse={true} />
         </div>
@@ -442,6 +454,8 @@ function App() {
           </div>
         </div>
       </RevealSection>
+
+      </div> {/* END OF 3D BACKGROUND WRAPPER */}
 
       <Footer />
     </div>
