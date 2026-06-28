@@ -31,7 +31,7 @@ const Contact = () => {
   };
 
   return (
-    <div className="bg-bg-primary min-h-screen relative overflow-hidden flex flex-col">
+    <div className="bg-bg-primary min-h-screen relative overflow-x-hidden flex flex-col">
       <Navbar />
       
       {/* Interactive Matrix Underlay */}

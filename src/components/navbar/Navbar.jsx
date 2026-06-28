@@ -1,9 +1,21 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { motion } from 'framer-motion';
 
 const Navbar = () => {
   const [isOpen, setIsOpen] = useState(false);
   const location = useLocation();
+
+  // Generate irregular cubes once
+  const flyingCubes = useMemo(() => {
+    return [...Array(4)].map(() => ({
+      size: Math.random() * 80 + 30, // 30px to 110px
+      top: Math.random() * 40, // 0 to 40px from top
+      duration: Math.random() * 20 + 15, // 15s to 35s
+      delay: Math.random() * -20, // Negative delay so they start already on screen
+      opacity: Math.random() * 0.15 + 0.05,
+    }));
+  }, []);
 
   // Close mobile menu on route change
   useEffect(() => {
@@ -23,8 +35,34 @@ const Navbar = () => {
   const toggleMenu = () => setIsOpen(prev => !prev);
 
   return (
-    <div className="fixed top-0 left-0 w-full z-[1000] border-b border-border-color bg-bg-primary/80 backdrop-blur-xl h-24">
-      <nav className="max-w-[1280px] h-full mx-auto px-lg flex items-center justify-between">
+    <div className="fixed top-0 left-0 w-full z-[1000] border-b border-border-color bg-bg-primary/80 backdrop-blur-xl h-24 overflow-hidden">
+      
+      {/* ── Flying Irregular Cubes ── */}
+      <div className="absolute inset-0 pointer-events-none z-0">
+        {flyingCubes.map((cube, i) => (
+          <motion.div
+            key={i}
+            className="absolute border border-accent-primary bg-accent-primary"
+            style={{
+              width: cube.size,
+              height: cube.size,
+              top: cube.top,
+              opacity: cube.opacity,
+              boxShadow: '0 0 15px var(--accent-primary)',
+            }}
+            initial={{ x: '-10vw', rotate: 0, rotateX: 0, rotateY: 0 }}
+            animate={{ x: '110vw', rotate: 360, rotateX: 180, rotateY: 180 }}
+            transition={{
+              duration: cube.duration,
+              repeat: Infinity,
+              ease: 'linear',
+              delay: cube.delay,
+            }}
+          />
+        ))}
+      </div>
+
+      <nav className="max-w-[1280px] h-full mx-auto px-lg flex items-center justify-between relative z-10">
         <Link to='/' className="relative z-50 text-[clamp(1.25rem,4vw,1.75rem)] font-extrabold bg-gradient-brand bg-clip-text text-transparent opacity-100 visible hover:brightness-110 transition-all duration-base" id='navbar-brand'>
          //// Kreativ_ Sahara
         </Link>

@@ -352,8 +352,8 @@ const InteractiveBackground = () => {
       ref={mountRef}
       className="absolute inset-0 w-full h-full z-0 overflow-hidden"
       style={{
-        pointerEvents: 'none',
-        transform: 'translateY(-100vh)',
+        pointerEvents: 'none', 
+        transform: 'translateY(-45vh)',
         maskImage: 'linear-gradient(to bottom, transparent 0%, black 6%, black 94%, transparent 100%)',
         WebkitMaskImage: 'linear-gradient(to bottom, transparent 0%, black 6%, black 94%, transparent 100%)',
       }}

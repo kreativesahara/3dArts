@@ -74,7 +74,7 @@ const Layout = () => {
   };
 
   return (
-    <div style={{ perspective: '1200px', backgroundColor: '#0a0a0f', minHeight: '100vh', overflow: 'hidden' }}>
+    <div style={{ perspective: '1200px', backgroundColor: '#0a0a0f', minHeight: '100vh', overflowX: 'hidden' }}>
       <AnimatePresence mode="wait">
         {activeKey === 'loader' ? (
           <PageLoader key="loader" />
@@ -85,7 +85,7 @@ const Layout = () => {
             animate="enter"
             exit="exit"
             variants={pageVariants}
-            style={{ transformOrigin: 'left center', width: '100%', height: '100%', position: 'absolute', top: 0, left: 0 }}
+            style={{ transformOrigin: 'left center', width: '100%', minHeight: '100vh' }}
           >
             {frozenOutlet}
           </motion.div>

@@ -1,4 +1,4 @@
-import React, { useRef, useEffect, useState } from 'react';
+import React, { useRef, useEffect, useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { motion, useInView, useAnimation } from 'framer-motion';
 import Navbar from './components/navbar/Navbar';
@@ -169,6 +169,16 @@ const RevealSection = ({ children, className = '', delay = 0 }) => {
 function App() {
   const [heroTilt, setHeroTilt] = useState({ x: 0, y: 0 });
 
+  const flyingCubes = useMemo(() => {
+    return [...Array(6)].map(() => ({
+      size: Math.random() * 200 + 80, // 80px to 280px
+      top: Math.random() * 80 + 10 + '%', // 10% to 90% of hero height
+      duration: Math.random() * 30 + 20, // 20s to 50s
+      delay: Math.random() * -30, 
+      opacity: Math.random() * 0.15 + 0.05,
+    }));
+  }, []);
+
   const handleHeroMouseMove = (e) => {
     const { innerWidth, innerHeight } = window;
     // Calculate normalized mouse position (-1 to 1) and scale for tilt angle
@@ -227,6 +237,31 @@ function App() {
         {/* Animated ambient orbs */}
         <div className="absolute top-[-80px] right-[-80px] w-[500px] h-[500px] rounded-full bg-accent-primary/10 blur-[120px] animate-blob-float pointer-events-none" />
         <div className="absolute bottom-[-80px] left-[-80px] w-[500px] h-[500px] rounded-full bg-accent-secondary/8 blur-[120px] animate-blob-float pointer-events-none" style={{ animationDelay: '-5s' }} />
+
+        {/* ── Flying Irregular Cubes ── */}
+        <div className="absolute inset-0 pointer-events-none z-0 overflow-hidden">
+          {flyingCubes.map((cube, i) => (
+            <motion.div
+              key={i}
+              className="absolute border border-accent-primary bg-accent-primary"
+              style={{
+                width: cube.size,
+                height: cube.size,
+                top: cube.top,
+                opacity: cube.opacity,
+                boxShadow: '0 0 20px var(--accent-primary)',
+              }}
+              initial={{ x: '-10vw', rotate: 0, rotateX: 0, rotateY: 0 }}
+              animate={{ x: '110vw', rotate: 360, rotateX: 180, rotateY: 180 }}
+              transition={{
+                duration: cube.duration,
+                repeat: Infinity,
+                ease: 'linear',
+                delay: cube.delay,
+              }}
+            />
+          ))}
+        </div>
 
         {/* HUD — top-left */}
         <div className="absolute top-28 left-6 z-20 font-mono text-[0.65rem] text-accent-primary/60 flex flex-col gap-1 select-none hidden md:flex">

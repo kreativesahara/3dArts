@@ -108,11 +108,6 @@ const MatrixBackground = () => {
           ctx.fillStyle = '#ffffff';
           ctx.shadowBlur = 15;
           ctx.shadowColor = baseColor;
-        } else if (Math.random() > 0.95) {
-          // Occasional random bright flash
-          ctx.fillStyle = '#ffffff';
-          ctx.shadowBlur = 10;
-          ctx.shadowColor = '#ffffff';
         } else {
           // Normal falling text
           ctx.fillStyle = baseColor;
