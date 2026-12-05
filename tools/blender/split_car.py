@@ -29,7 +29,9 @@ longer needed at runtime. Further edits belong in Blender (open the
 Part list, pivots and materials: see tools/blender/README.md.
 """
 
+import json
 import math
+import os
 import sys
 from collections import defaultdict
 
@@ -507,11 +509,261 @@ def set_origin(o, p):
 
 
 # ═════════════════════════════════════════════════════════════════════════
+#  Slot definitions, compression & per-version GLB export
+# ═════════════════════════════════════════════════════════════════════════
+
+SWAPPABLE_SLOTS = {
+    "front_bumper": {"label": "Front Bumper", "category": "Aero"},
+    "wing": {"label": "Rear Wing", "category": "Aero"},
+    "bonnet": {"label": "Bonnet / Hood", "category": "Body"},
+    "diffuser": {"label": "Rear Diffuser", "category": "Aero"},
+    "rear_bumper": {"label": "Rear Bumper", "category": "Body"},
+    "side_intake_L": {"label": "Side Intake L", "category": "Aero"},
+    "side_intake_R": {"label": "Side Intake R", "category": "Aero"},
+    "mirror_L": {"label": "Wing Mirror L", "category": "Trim"},
+    "mirror_R": {"label": "Wing Mirror R", "category": "Trim"},
+    "wheel_FL": {"label": "Front Left Wheel", "category": "Wheels"},
+    "wheel_FR": {"label": "Front Right Wheel", "category": "Wheels"},
+    "wheel_RL": {"label": "Rear Left Wheel", "category": "Wheels"},
+    "wheel_RR": {"label": "Rear Right Wheel", "category": "Wheels"},
+    "caliper_FL": {"label": "Front Left Caliper", "category": "Wheels"},
+    "caliper_FR": {"label": "Front Right Caliper", "category": "Wheels"},
+    "caliper_RL": {"label": "Rear Left Caliper", "category": "Wheels"},
+    "caliper_RR": {"label": "Rear Right Caliper", "category": "Wheels"},
+    "headlamp_L": {"label": "Left Headlamp", "category": "Lighting"},
+    "headlamp_R": {"label": "Right Headlamp", "category": "Lighting"},
+    "taillamp_L": {"label": "Left Taillamp", "category": "Lighting"},
+    "taillamp_R": {"label": "Right Taillamp", "category": "Lighting"},
+    "door_L": {"label": "Left Door", "category": "Body"},
+    "door_R": {"label": "Right Door", "category": "Body"},
+    "rear_hatch": {"label": "Rear Hatch", "category": "Body"},
+    "plate_front": {"label": "Front Plate", "category": "Trim"},
+    "plate_rear": {"label": "Rear Plate", "category": "Trim"},
+}
+
+
+def gltf_export_kwargs(compress=True):
+    kw = dict(
+        export_format="GLB",
+        export_yup=True,
+        export_extras=True,
+        export_cameras=False,
+        export_lights=False,
+        export_animations=False,
+    )
+    if compress:
+        kw.update(
+            export_meshopt_compression_enable=True,
+            export_image_format="AUTO",
+        )
+    return kw
+
+
+def make_tint_material(base_name, new_name, base_color, roughness=0.35, metallic=0.85):
+    if new_name in bpy.data.materials:
+        return bpy.data.materials[new_name]
+    base = bpy.data.materials.get(base_name)
+    m = base.copy() if base else bpy.data.materials.new(new_name)
+    m.name = new_name
+    m.use_nodes = True
+    for node in m.node_tree.nodes:
+        if node.type == "BSDF_PRINCIPLED":
+            # Disconnect baked texture only on tint overrides so the finish color reads cleanly.
+            for link in list(m.node_tree.links):
+                if link.to_node == node and link.to_socket.name == "Base Color":
+                    m.node_tree.links.remove(link)
+            node.inputs["Base Color"].default_value = (*base_color, 1.0)
+            node.inputs["Roughness"].default_value = roughness
+            node.inputs["Metallic"].default_value = metallic
+    return m
+
+
+def rematerial_clone(src_obj, name_suffix, role_map):
+    dup = src_obj.copy()
+    dup.data = src_obj.data.copy()
+    dup.name = f"{src_obj.name}_{name_suffix}"
+    bpy.context.scene.collection.objects.link(dup)
+    for i, m in enumerate(dup.data.materials):
+        if m and m.name in role_map:
+            target = role_map[m.name]
+            mat = bpy.data.materials.get(target) if isinstance(target, str) else target
+            if mat:
+                dup.data.materials[i] = mat
+    return dup
+
+
+def build_variant_object(slot_id, stock_obj, variant_id):
+    if variant_id == "carbon_aero" and slot_id == "front_bumper":
+        # Convert front trim/chin accents to exposed carbon + subtle fitted aero splitter blade
+        dup = rematerial_clone(stock_obj, "carbon_aero", {"trim_black": "carbon", "trim_gloss_black": "carbon"})
+        lo, hi = bounds(dup)
+        bm = bmesh.new()
+        bmesh.ops.create_cube(bm, size=1.0)
+        bmesh.ops.scale(bm, vec=(hi.x - lo.x - 0.08, 0.24, 0.022), verts=bm.verts)
+        bmesh.ops.translate(bm, vec=(0.0, hi.y - 0.06, lo.z + 0.02), verts=bm.verts)
+        lip_me = bpy.data.meshes.new("_splitter_tmp")
+        bm.to_mesh(lip_me)
+        bm.free()
+        lip_me.materials.append(bpy.data.materials["carbon"])
+        lip_obj = bpy.data.objects.new("_splitter_tmp", lip_me)
+        bpy.context.scene.collection.objects.link(lip_obj)
+        with bpy.context.temp_override(active_object=dup, selected_editable_objects=[dup, lip_obj], object=dup):
+            bpy.ops.object.join()
+        return dup
+
+    if variant_id == "stealth" and slot_id == "front_bumper":
+        return rematerial_clone(stock_obj, "stealth", {"paint": "trim_gloss_black", "metal_polished": "trim_black"})
+
+    if variant_id == "carbon_gt" and slot_id == "wing":
+        return rematerial_clone(stock_obj, "carbon_gt", {"paint": "carbon", "metal_polished": "trim_gloss_black"})
+
+    if variant_id == "track_high" and slot_id == "wing":
+        dup = rematerial_clone(stock_obj, "track_high", {"paint": "carbon", "metal_polished": "trim_gloss_black"})
+        # Raise wing profile +6 cm vertically (Blender Z up) and pitch airfoil -4 deg for higher downforce.
+        rot = Matrix.Rotation(math.radians(-4.0), 4, "X")
+        lift = Matrix.Translation(Vector((0.0, 0.0, 0.06)))
+        for v in dup.data.vertices:
+            if v.co.z > 0.22:
+                v.co = lift @ (rot @ v.co)
+        dup.data.update()
+        return dup
+
+    if variant_id == "painted" and slot_id in ("bonnet", "diffuser", "side_intake_L", "side_intake_R", "mirror_L", "mirror_R"):
+        return rematerial_clone(stock_obj, "painted", {"carbon": "paint"})
+
+    if slot_id.startswith("wheel_") and variant_id == "satin_gold":
+        gold = make_tint_material("metal_polished", "rim_aurum_gold", (0.76, 0.60, 0.28), roughness=0.28, metallic=0.92)
+        return rematerial_clone(stock_obj, "satin_gold", {"metal_polished": gold, "trim_black": gold})
+
+    if slot_id.startswith("wheel_") and variant_id == "track_black":
+        blk = make_tint_material("trim_gloss_black", "rim_track_black", (0.04, 0.04, 0.05), roughness=0.24, metallic=0.7)
+        return rematerial_clone(stock_obj, "track_black", {"metal_polished": blk, "trim_black": blk})
+
+    if slot_id.startswith("caliper_") and variant_id == "pccb_yellow":
+        yel = make_tint_material("caliper", "caliper_pccb_yellow", (0.94, 0.72, 0.02), roughness=0.22, metallic=0.3)
+        return rematerial_clone(stock_obj, "pccb_yellow", {"caliper": yel})
+
+    if slot_id.startswith("caliper_") and variant_id == "acid_green":
+        grn = make_tint_material("caliper", "caliper_acid_green", (0.55, 0.92, 0.08), roughness=0.22, metallic=0.3)
+        return rematerial_clone(stock_obj, "acid_green", {"caliper": grn})
+
+    return None
+
+
+SLOT_VARIANTS = {
+    "front_bumper": [("stock", "Factory GT4"), ("carbon_aero", "Carbon Aero Lip"), ("stealth", "Stealth Gloss")],
+    "wing": [("stock", "Factory GT4 Wing"), ("carbon_gt", "Exposed Carbon Wing"), ("track_high", "Track High-Mount"), ("delete", "Aero Wing Delete")],
+    "bonnet": [("stock", "Weissach Carbon"), ("painted", "Body-Color Hood")],
+    "diffuser": [("stock", "Carbon Diffuser"), ("painted", "Body-Color Surround")],
+    "side_intake_L": [("stock", "Carbon Scoop"), ("painted", "Body-Color Scoop")],
+    "side_intake_R": [("stock", "Carbon Scoop"), ("painted", "Body-Color Scoop")],
+    "mirror_L": [("stock", "Carbon Cap"), ("painted", "Body-Color Cap")],
+    "mirror_R": [("stock", "Carbon Cap"), ("painted", "Body-Color Cap")],
+    "wheel_FL": [("stock", "Factory Silver"), ("satin_gold", "Satin Aurum Gold"), ("track_black", "Track Satin Black")],
+    "wheel_FR": [("stock", "Factory Silver"), ("satin_gold", "Satin Aurum Gold"), ("track_black", "Track Satin Black")],
+    "wheel_RL": [("stock", "Factory Silver"), ("satin_gold", "Satin Aurum Gold"), ("track_black", "Track Satin Black")],
+    "wheel_RR": [("stock", "Factory Silver"), ("satin_gold", "Satin Aurum Gold"), ("track_black", "Track Satin Black")],
+    "caliper_FL": [("stock", "Guards Red"), ("pccb_yellow", "PCCB Yellow"), ("acid_green", "Weissach Acid")],
+    "caliper_FR": [("stock", "Guards Red"), ("pccb_yellow", "PCCB Yellow"), ("acid_green", "Weissach Acid")],
+    "caliper_RL": [("stock", "Guards Red"), ("pccb_yellow", "PCCB Yellow"), ("acid_green", "Weissach Acid")],
+    "caliper_RR": [("stock", "Guards Red"), ("pccb_yellow", "PCCB Yellow"), ("acid_green", "Weissach Acid")],
+}
+
+
+def export_single_part(obj, filepath, export_name=None, compress=True):
+    os.makedirs(os.path.dirname(filepath), exist_ok=True)
+    saved_name = obj.name
+    saved_loc = obj.location.copy()
+    saved_parent = obj.parent
+    children = list(obj.children)
+    for c in children:
+        c.parent = None
+    obj.parent = None
+    obj.location = (0.0, 0.0, 0.0)
+    if export_name:
+        obj.name = export_name
+    bpy.context.view_layer.update()
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+    bpy.ops.export_scene.gltf(filepath=filepath, use_selection=True, **gltf_export_kwargs(compress))
+    obj.name = saved_name
+    obj.parent = saved_parent
+    obj.location = saved_loc
+    for c in children:
+        c.parent = obj
+    return os.path.getsize(filepath)
+
+
+def export_slots(parts, parts_dir, manifest_path, url_prefix="/models/parts", compress=True):
+    bpy.context.view_layer.update()
+    manifest = {}
+    for slot_id, meta in SWAPPABLE_SLOTS.items():
+        obj = parts.get(slot_id)
+        if not obj:
+            continue
+        lo, hi = bounds(obj)
+        # Convert Blender local size (x, y_fwd, z_up) -> glTF/Three (x, y_up, z_back)
+        size = [round(hi.x - lo.x, 4), round(hi.z - lo.z, 4), round(hi.y - lo.y, 4)]
+        # Local mount relative to parent (so child parts like mirror_L know door-local mount)
+        if obj.parent:
+            rel = (obj.parent.matrix_world.inverted() @ obj.matrix_world).translation
+        else:
+            rel = obj.location
+        mount = [round(rel.x, 5), round(rel.z, 5), round(-rel.y, 5)]
+
+        variants = SLOT_VARIANTS.get(slot_id, [("stock", "Factory Stock")])
+        versions = []
+        for var_id, var_label in variants:
+            if var_id == "delete":
+                versions.append({"id": var_id, "label": var_label, "url": None, "bytes": 0})
+                continue
+            out_file = os.path.join(parts_dir, slot_id, f"{var_id}.glb").replace("\\", "/")
+            if var_id == "stock":
+                size_bytes = export_single_part(obj, out_file, compress=compress)
+            else:
+                v_obj = build_variant_object(slot_id, obj, var_id)
+                if v_obj is None:
+                    continue
+                obj.name = f"_orig_{slot_id}"
+                size_bytes = export_single_part(v_obj, out_file, export_name=slot_id, compress=compress)
+                bpy.data.objects.remove(v_obj, do_unlink=True)
+                obj.name = slot_id
+            versions.append({
+                "id": var_id,
+                "label": var_label,
+                "url": f"{url_prefix}/{slot_id}/{var_id}.glb",
+                "bytes": size_bytes,
+            })
+
+        manifest[slot_id] = {
+            "id": slot_id,
+            "label": meta["label"],
+            "category": meta["category"],
+            "parent": obj.parent.name if obj.parent else None,
+            "mount": mount,
+            "size": size,
+            "defaultVersion": "stock",
+            "versions": versions,
+        }
+        print(f"[split] slot {slot_id:15} versions={len(versions)} size={size}")
+
+    if manifest_path:
+        os.makedirs(os.path.dirname(manifest_path), exist_ok=True)
+        with open(manifest_path, "w", encoding="utf-8") as f:
+            json.dump(manifest, f, indent=2)
+        print(f"[split] wrote manifest {manifest_path}")
+
+
+# ═════════════════════════════════════════════════════════════════════════
 
 def main():
     argv = sys.argv[sys.argv.index("--") + 1:]
     src, dst = argv[0], argv[1]
     blend = argv[argv.index("--blend") + 1] if "--blend" in argv else None
+    parts_dir = argv[argv.index("--parts-dir") + 1] if "--parts-dir" in argv else None
+    manifest_path = argv[argv.index("--manifest") + 1] if "--manifest" in argv else None
+    compress = "--no-compress" not in argv
 
     meshes, length = load_source(src)
     k = REF_LENGTH / length
@@ -560,16 +812,13 @@ def main():
 
     if blend:
         bpy.ops.wm.save_as_mainfile(filepath=blend, compress=True)
-    bpy.ops.export_scene.gltf(
-        filepath=dst,
-        export_format="GLB",
-        export_yup=True,
-        export_extras=True,
-        export_cameras=False,
-        export_lights=False,
-        export_animations=False,
-    )
-    print(f"[split] wrote {dst}")
+    bpy.ops.export_scene.gltf(filepath=dst, **gltf_export_kwargs(compress))
+    print(f"[split] wrote {dst} ({os.path.getsize(dst) / 1048576:.2f} MB)")
+
+    if parts_dir:
+        # Unparent mirrors before single-part export so door_L doesn't bundle mirror_L,
+        # while recording local mounts relative to parent cleanly.
+        export_slots(parts, parts_dir, manifest_path, compress=compress)
 
 
 main()

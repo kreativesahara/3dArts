@@ -72,6 +72,8 @@ const idleApi = () => ({
   resetCar: () => { },
   getCarParts: () => [],
   swapCarPart: () => false,
+  getSlotVersions: () => ({}),
+  setSlotVersion: async () => false,
   subscribeElectrics: () => () => { },
   getElectrics: () => null,
   cameraMode: 'intro',
@@ -352,6 +354,16 @@ export default function useGarageScene(options = {}) {
       },
       getCarParts: () => (car ? Object.keys(car.parts) : []),
       swapCarPart: (name, replacement) => (car ? car.swapPart(name, replacement) : false),
+      getSlotVersions: () => (car ? car.getSlotVersions() : {}),
+      async setSlotVersion(slotId, versionId, onProgress) {
+        if (!car) return false;
+        const ok = await car.selectSlotVersion(slotId, versionId, { onProgress });
+        if (ok && !signal.aborted) {
+          if (reveal.done) lighting.setEnvTargets(car.cleanMaterials);
+          renderer.shadowMap.needsUpdate = true;
+        }
+        return ok;
+      },
     });
 
     // ── Load the car ──────────────────────────────────────────

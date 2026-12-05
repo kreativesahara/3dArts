@@ -1,0 +1,814 @@
+{
+  "front_bumper": {
+    "id": "front_bumper",
+    "label": "Front Bumper",
+    "category": "Aero",
+    "parent": null,
+    "mount": [
+      0.0,
+      0.40133,
+      -1.44174
+    ],
+    "size": [
+      1.7586,
+      0.5123,
+      0.781
+    ],
+    "defaultVersion": "stock",
+    "versions": [
+      {
+        "id": "stock",
+        "label": "Factory GT4",
+        "url": "/models/parts/front_bumper/stock.glb",
+        "bytes": 3525484
+      },
+      {
+        "id": "carbon_aero",
+        "label": "Carbon Aero Lip",
+        "url": "/models/parts/front_bumper/carbon_aero.glb",
+        "bytes": 3523608
+      },
+      {
+        "id": "stealth",
+        "label": "Stealth Gloss",
+        "url": "/models/parts/front_bumper/stealth.glb",
+        "bytes": 3525272
+      }
+    ]
+  },
+  "wing": {
+    "id": "wing",
+    "label": "Rear Wing",
+    "category": "Aero",
+    "parent": null,
+    "mount": [
+      0.0,
+      0.74789,
+      1.92593
+    ],
+    "size": [
+      1.5239,
+      0.2975,
+      0.4822
+    ],
+    "defaultVersion": "stock",
+    "versions": [
+      {
+        "id": "stock",
+        "label": "Factory GT4 Wing",
+        "url": "/models/parts/wing/stock.glb",
+        "bytes": 754512
+      },
+      {
+        "id": "carbon_gt",
+        "label": "Exposed Carbon Wing",
+        "url": "/models/parts/wing/carbon_gt.glb",
+        "bytes": 754300
+      },
+      {
+        "id": "track_high",
+        "label": "Track High-Mount",
+        "url": "/models/parts/wing/track_high.glb",
+        "bytes": 758132
+      },
+      {
+        "id": "delete",
+        "label": "Aero Wing Delete",
+        "url": null,
+        "bytes": 0
+      }
+    ]
+  },
+  "bonnet": {
+    "id": "bonnet",
+    "label": "Bonnet / Hood",
+    "category": "Body",
+    "parent": null,
+    "mount": [
+      0.0,
+      0.89835,
+      -0.6441
+    ],
+    "size": [
+      1.3947,
+      0.3015,
+      1.361
+    ],
+    "defaultVersion": "stock",
+    "versions": [
+      {
+        "id": "stock",
+        "label": "Weissach Carbon",
+        "url": "/models/parts/bonnet/stock.glb",
+        "bytes": 184840
+      },
+      {
+        "id": "painted",
+        "label": "Body-Color Hood",
+        "url": "/models/parts/bonnet/painted.glb",
+        "bytes": 66224
+      }
+    ]
+  },
+  "diffuser": {
+    "id": "diffuser",
+    "label": "Rear Diffuser",
+    "category": "Aero",
+    "parent": null,
+    "mount": [
+      0.0,
+      0.39762,
+      1.76307
+    ],
+    "size": [
+      1.3267,
+      0.2545,
+      0.4597
+    ],
+    "defaultVersion": "stock",
+    "versions": [
+      {
+        "id": "stock",
+        "label": "Carbon Diffuser",
+        "url": "/models/parts/diffuser/stock.glb",
+        "bytes": 715212
+      },
+      {
+        "id": "painted",
+        "label": "Body-Color Surround",
+        "url": "/models/parts/diffuser/painted.glb",
+        "bytes": 596596
+      }
+    ]
+  },
+  "rear_bumper": {
+    "id": "rear_bumper",
+    "label": "Rear Bumper",
+    "category": "Body",
+    "parent": null,
+    "mount": [
+      0.0,
+      0.46716,
+      1.48134
+    ],
+    "size": [
+      1.7973,
+      0.5734,
+      0.7355
+    ],
+    "defaultVersion": "stock",
+    "versions": [
+      {
+        "id": "stock",
+        "label": "Factory Stock",
+        "url": "/models/parts/rear_bumper/stock.glb",
+        "bytes": 974232
+      }
+    ]
+  },
+  "side_intake_L": {
+    "id": "side_intake_L",
+    "label": "Side Intake L",
+    "category": "Aero",
+    "parent": null,
+    "mount": [
+      -0.84931,
+      0.49907,
+      0.67568
+    ],
+    "size": [
+      0.0568,
+      0.4118,
+      0.3036
+    ],
+    "defaultVersion": "stock",
+    "versions": [
+      {
+        "id": "stock",
+        "label": "Carbon Scoop",
+        "url": "/models/parts/side_intake_L/stock.glb",
+        "bytes": 239860
+      },
+      {
+        "id": "painted",
+        "label": "Body-Color Scoop",
+        "url": "/models/parts/side_intake_L/painted.glb",
+        "bytes": 121248
+      }
+    ]
+  },
+  "side_intake_R": {
+    "id": "side_intake_R",
+    "label": "Side Intake R",
+    "category": "Aero",
+    "parent": null,
+    "mount": [
+      0.85558,
+      0.5009,
+      0.67283
+    ],
+    "size": [
+      0.0582,
+      0.4081,
+      0.2939
+    ],
+    "defaultVersion": "stock",
+    "versions": [
+      {
+        "id": "stock",
+        "label": "Carbon Scoop",
+        "url": "/models/parts/side_intake_R/stock.glb",
+        "bytes": 215548
+      },
+      {
+        "id": "painted",
+        "label": "Body-Color Scoop",
+        "url": "/models/parts/side_intake_R/painted.glb",
+        "bytes": 96932
+      }
+    ]
+  },
+  "mirror_L": {
+    "id": "mirror_L",
+    "label": "Wing Mirror L",
+    "category": "Trim",
+    "parent": "door_L",
+    "mount": [
+      0.07652,
+      0.51523,
+      0.33989
+    ],
+    "size": [
+      0.2157,
+      0.1907,
+      0.2348
+    ],
+    "defaultVersion": "stock",
+    "versions": [
+      {
+        "id": "stock",
+        "label": "Carbon Cap",
+        "url": "/models/parts/mirror_L/stock.glb",
+        "bytes": 414592
+      },
+      {
+        "id": "painted",
+        "label": "Body-Color Cap",
+        "url": "/models/parts/mirror_L/painted.glb",
+        "bytes": 296004
+      }
+    ]
+  },
+  "mirror_R": {
+    "id": "mirror_R",
+    "label": "Wing Mirror R",
+    "category": "Trim",
+    "parent": "door_R",
+    "mount": [
+      -0.07797,
+      0.51523,
+      0.33212
+    ],
+    "size": [
+      0.2171,
+      0.1907,
+      0.2331
+    ],
+    "defaultVersion": "stock",
+    "versions": [
+      {
+        "id": "stock",
+        "label": "Carbon Cap",
+        "url": "/models/parts/mirror_R/stock.glb",
+        "bytes": 434956
+      },
+      {
+        "id": "painted",
+        "label": "Body-Color Cap",
+        "url": "/models/parts/mirror_R/painted.glb",
+        "bytes": 316368
+      }
+    ]
+  },
+  "wheel_FL": {
+    "id": "wheel_FL",
+    "label": "Front Left Wheel",
+    "category": "Wheels",
+    "parent": null,
+    "mount": [
+      -0.75237,
+      0.35142,
+      -1.15095
+    ],
+    "size": [
+      0.2783,
+      0.7028,
+      0.7043
+    ],
+    "defaultVersion": "stock",
+    "versions": [
+      {
+        "id": "stock",
+        "label": "Factory Silver",
+        "url": "/models/parts/wheel_FL/stock.glb",
+        "bytes": 784664
+      },
+      {
+        "id": "satin_gold",
+        "label": "Satin Aurum Gold",
+        "url": "/models/parts/wheel_FL/satin_gold.glb",
+        "bytes": 784500
+      },
+      {
+        "id": "track_black",
+        "label": "Track Satin Black",
+        "url": "/models/parts/wheel_FL/track_black.glb",
+        "bytes": 784504
+      }
+    ]
+  },
+  "wheel_FR": {
+    "id": "wheel_FR",
+    "label": "Front Right Wheel",
+    "category": "Wheels",
+    "parent": null,
+    "mount": [
+      0.74162,
+      0.35142,
+      -1.15591
+    ],
+    "size": [
+      0.2761,
+      0.7028,
+      0.7043
+    ],
+    "defaultVersion": "stock",
+    "versions": [
+      {
+        "id": "stock",
+        "label": "Factory Silver",
+        "url": "/models/parts/wheel_FR/stock.glb",
+        "bytes": 805340
+      },
+      {
+        "id": "satin_gold",
+        "label": "Satin Aurum Gold",
+        "url": "/models/parts/wheel_FR/satin_gold.glb",
+        "bytes": 805176
+      },
+      {
+        "id": "track_black",
+        "label": "Track Satin Black",
+        "url": "/models/parts/wheel_FR/track_black.glb",
+        "bytes": 805180
+      }
+    ]
+  },
+  "wheel_RL": {
+    "id": "wheel_RL",
+    "label": "Rear Left Wheel",
+    "category": "Wheels",
+    "parent": null,
+    "mount": [
+      -0.76569,
+      0.35142,
+      1.31845
+    ],
+    "size": [
+      0.2757,
+      0.7028,
+      0.7043
+    ],
+    "defaultVersion": "stock",
+    "versions": [
+      {
+        "id": "stock",
+        "label": "Factory Silver",
+        "url": "/models/parts/wheel_RL/stock.glb",
+        "bytes": 780084
+      },
+      {
+        "id": "satin_gold",
+        "label": "Satin Aurum Gold",
+        "url": "/models/parts/wheel_RL/satin_gold.glb",
+        "bytes": 779920
+      },
+      {
+        "id": "track_black",
+        "label": "Track Satin Black",
+        "url": "/models/parts/wheel_RL/track_black.glb",
+        "bytes": 779924
+      }
+    ]
+  },
+  "wheel_RR": {
+    "id": "wheel_RR",
+    "label": "Rear Right Wheel",
+    "category": "Wheels",
+    "parent": null,
+    "mount": [
+      0.77682,
+      0.35311,
+      1.31561
+    ],
+    "size": [
+      0.2751,
+      0.7015,
+      0.7029
+    ],
+    "defaultVersion": "stock",
+    "versions": [
+      {
+        "id": "stock",
+        "label": "Factory Silver",
+        "url": "/models/parts/wheel_RR/stock.glb",
+        "bytes": 779272
+      },
+      {
+        "id": "satin_gold",
+        "label": "Satin Aurum Gold",
+        "url": "/models/parts/wheel_RR/satin_gold.glb",
+        "bytes": 779108
+      },
+      {
+        "id": "track_black",
+        "label": "Track Satin Black",
+        "url": "/models/parts/wheel_RR/track_black.glb",
+        "bytes": 779112
+      }
+    ]
+  },
+  "caliper_FL": {
+    "id": "caliper_FL",
+    "label": "Front Left Caliper",
+    "category": "Wheels",
+    "parent": null,
+    "mount": [
+      -0.75237,
+      0.35142,
+      -1.15095
+    ],
+    "size": [
+      0.1402,
+      0.3661,
+      0.1123
+    ],
+    "defaultVersion": "stock",
+    "versions": [
+      {
+        "id": "stock",
+        "label": "Guards Red",
+        "url": "/models/parts/caliper_FL/stock.glb",
+        "bytes": 78824
+      },
+      {
+        "id": "pccb_yellow",
+        "label": "PCCB Yellow",
+        "url": "/models/parts/caliper_FL/pccb_yellow.glb",
+        "bytes": 78856
+      },
+      {
+        "id": "acid_green",
+        "label": "Weissach Acid",
+        "url": "/models/parts/caliper_FL/acid_green.glb",
+        "bytes": 78856
+      }
+    ]
+  },
+  "caliper_FR": {
+    "id": "caliper_FR",
+    "label": "Front Right Caliper",
+    "category": "Wheels",
+    "parent": null,
+    "mount": [
+      0.74162,
+      0.35142,
+      -1.15591
+    ],
+    "size": [
+      0.1402,
+      0.3661,
+      0.1123
+    ],
+    "defaultVersion": "stock",
+    "versions": [
+      {
+        "id": "stock",
+        "label": "Guards Red",
+        "url": "/models/parts/caliper_FR/stock.glb",
+        "bytes": 79280
+      },
+      {
+        "id": "pccb_yellow",
+        "label": "PCCB Yellow",
+        "url": "/models/parts/caliper_FR/pccb_yellow.glb",
+        "bytes": 79312
+      },
+      {
+        "id": "acid_green",
+        "label": "Weissach Acid",
+        "url": "/models/parts/caliper_FR/acid_green.glb",
+        "bytes": 79312
+      }
+    ]
+  },
+  "caliper_RL": {
+    "id": "caliper_RL",
+    "label": "Rear Left Caliper",
+    "category": "Wheels",
+    "parent": null,
+    "mount": [
+      -0.76569,
+      0.35142,
+      1.31845
+    ],
+    "size": [
+      0.1272,
+      0.3226,
+      0.1324
+    ],
+    "defaultVersion": "stock",
+    "versions": [
+      {
+        "id": "stock",
+        "label": "Guards Red",
+        "url": "/models/parts/caliper_RL/stock.glb",
+        "bytes": 80560
+      },
+      {
+        "id": "pccb_yellow",
+        "label": "PCCB Yellow",
+        "url": "/models/parts/caliper_RL/pccb_yellow.glb",
+        "bytes": 80596
+      },
+      {
+        "id": "acid_green",
+        "label": "Weissach Acid",
+        "url": "/models/parts/caliper_RL/acid_green.glb",
+        "bytes": 80592
+      }
+    ]
+  },
+  "caliper_RR": {
+    "id": "caliper_RR",
+    "label": "Rear Right Caliper",
+    "category": "Wheels",
+    "parent": null,
+    "mount": [
+      0.77682,
+      0.35311,
+      1.31561
+    ],
+    "size": [
+      0.1272,
+      0.3226,
+      0.1324
+    ],
+    "defaultVersion": "stock",
+    "versions": [
+      {
+        "id": "stock",
+        "label": "Guards Red",
+        "url": "/models/parts/caliper_RR/stock.glb",
+        "bytes": 80356
+      },
+      {
+        "id": "pccb_yellow",
+        "label": "PCCB Yellow",
+        "url": "/models/parts/caliper_RR/pccb_yellow.glb",
+        "bytes": 80392
+      },
+      {
+        "id": "acid_green",
+        "label": "Weissach Acid",
+        "url": "/models/parts/caliper_RR/acid_green.glb",
+        "bytes": 80388
+      }
+    ]
+  },
+  "headlamp_L": {
+    "id": "headlamp_L",
+    "label": "Left Headlamp",
+    "category": "Lighting",
+    "parent": null,
+    "mount": [
+      -0.70053,
+      0.69436,
+      -1.39626
+    ],
+    "size": [
+      0.3863,
+      0.2252,
+      0.4849
+    ],
+    "defaultVersion": "stock",
+    "versions": [
+      {
+        "id": "stock",
+        "label": "Factory Stock",
+        "url": "/models/parts/headlamp_L/stock.glb",
+        "bytes": 548700
+      }
+    ]
+  },
+  "headlamp_R": {
+    "id": "headlamp_R",
+    "label": "Right Headlamp",
+    "category": "Lighting",
+    "parent": null,
+    "mount": [
+      0.68764,
+      0.69436,
+      -1.40388
+    ],
+    "size": [
+      0.3899,
+      0.2252,
+      0.4818
+    ],
+    "defaultVersion": "stock",
+    "versions": [
+      {
+        "id": "stock",
+        "label": "Factory Stock",
+        "url": "/models/parts/headlamp_R/stock.glb",
+        "bytes": 548228
+      }
+    ]
+  },
+  "taillamp_L": {
+    "id": "taillamp_L",
+    "label": "Left Taillamp",
+    "category": "Lighting",
+    "parent": null,
+    "mount": [
+      -0.64593,
+      0.76597,
+      1.61887
+    ],
+    "size": [
+      0.3763,
+      0.1448,
+      0.4281
+    ],
+    "defaultVersion": "stock",
+    "versions": [
+      {
+        "id": "stock",
+        "label": "Factory Stock",
+        "url": "/models/parts/taillamp_L/stock.glb",
+        "bytes": 829320
+      }
+    ]
+  },
+  "taillamp_R": {
+    "id": "taillamp_R",
+    "label": "Right Taillamp",
+    "category": "Lighting",
+    "parent": null,
+    "mount": [
+      0.63609,
+      0.78738,
+      1.61191
+    ],
+    "size": [
+      0.4283,
+      0.1876,
+      0.4307
+    ],
+    "defaultVersion": "stock",
+    "versions": [
+      {
+        "id": "stock",
+        "label": "Factory Stock",
+        "url": "/models/parts/taillamp_R/stock.glb",
+        "bytes": 847548
+      }
+    ]
+  },
+  "door_L": {
+    "id": "door_L",
+    "label": "Left Door",
+    "category": "Body",
+    "parent": null,
+    "mount": [
+      -0.85948,
+      0.27859,
+      -0.6046
+    ],
+    "size": [
+      0.3262,
+      0.9443,
+      1.315
+    ],
+    "defaultVersion": "stock",
+    "versions": [
+      {
+        "id": "stock",
+        "label": "Factory Stock",
+        "url": "/models/parts/door_L/stock.glb",
+        "bytes": 4343656
+      }
+    ]
+  },
+  "door_R": {
+    "id": "door_R",
+    "label": "Right Door",
+    "category": "Body",
+    "parent": null,
+    "mount": [
+      0.85948,
+      0.27859,
+      -0.6046
+    ],
+    "size": [
+      0.3272,
+      0.9443,
+      1.3157
+    ],
+    "defaultVersion": "stock",
+    "versions": [
+      {
+        "id": "stock",
+        "label": "Factory Stock",
+        "url": "/models/parts/door_R/stock.glb",
+        "bytes": 4404192
+      }
+    ]
+  },
+  "rear_hatch": {
+    "id": "rear_hatch",
+    "label": "Rear Hatch",
+    "category": "Body",
+    "parent": null,
+    "mount": [
+      0.0,
+      1.22021,
+      0.83881
+    ],
+    "size": [
+      1.0795,
+      0.4334,
+      1.1806
+    ],
+    "defaultVersion": "stock",
+    "versions": [
+      {
+        "id": "stock",
+        "label": "Factory Stock",
+        "url": "/models/parts/rear_hatch/stock.glb",
+        "bytes": 3555428
+      }
+    ]
+  },
+  "plate_front": {
+    "id": "plate_front",
+    "label": "Front Plate",
+    "category": "Trim",
+    "parent": null,
+    "mount": [
+      0.0,
+      0.43609,
+      -2.16549
+    ],
+    "size": [
+      0.5408,
+      0.1134,
+      0.0308
+    ],
+    "defaultVersion": "stock",
+    "versions": [
+      {
+        "id": "stock",
+        "label": "Factory Stock",
+        "url": "/models/parts/plate_front/stock.glb",
+        "bytes": 61476
+      }
+    ]
+  },
+  "plate_rear": {
+    "id": "plate_rear",
+    "label": "Rear Plate",
+    "category": "Trim",
+    "parent": null,
+    "mount": [
+      0.0,
+      0.54864,
+      2.17598
+    ],
+    "size": [
+      0.5066,
+      0.1053,
+      0.0274
+    ],
+    "defaultVersion": "stock",
+    "versions": [
+      {
+        "id": "stock",
+        "label": "Factory Stock",
+        "url": "/models/parts/plate_rear/stock.glb",
+        "bytes": 56520
+      }
+    ]
+  }
+}

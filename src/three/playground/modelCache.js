@@ -13,8 +13,8 @@
 
 export const CAR_MODEL_URL = '/models/porsche_gt4.glb';
 
-const KEEP_IN_MEMORY_BYTES = 30 * 1024 * 1024;
-const cache = new Map(); // url -> { promise, listeners, last, buffer? }
+const KEEP_IN_MEMORY_BYTES = 12 * 1024 * 1024; // keep lightweight part versions & compressed assets cached in RAM
+const cache = new Map(); // url -> { promise, listeners, last, done }
 
 async function download(url, report) {
   const res = await fetch(url);
@@ -61,13 +61,14 @@ export function loadModelBuffer(url, onProgress) {
   let entry = cache.get(url);
 
   if (!entry) {
-    entry = { listeners: new Set(), last: { loaded: 0, total: 0 } };
+    entry = { listeners: new Set(), last: { loaded: 0, total: 0 }, done: false };
     const report = (p) => {
       entry.last = p;
       entry.listeners.forEach((fn) => fn(p));
     };
     entry.promise = download(url, report).then(
       (buffer) => {
+        entry.done = true;
         if (buffer.byteLength > KEEP_IN_MEMORY_BYTES) cache.delete(url);
         return buffer;
       },
@@ -90,7 +91,18 @@ export function loadModelBuffer(url, onProgress) {
   };
 }
 
+/** True once `url` has finished downloading and sits in the in-memory cache. */
+export function isModelCached(url) {
+  return !!cache.get(url)?.done;
+}
+
+/** Fire-and-forget warm-up for any model or part GLB URL. */
+export function preloadModel(url) {
+  if (!url) return;
+  loadModelBuffer(url).promise.catch(() => {});
+}
+
 /** Fire-and-forget warm-up, e.g. on hovering a link to the playground. */
 export function preloadCarModel() {
-  loadModelBuffer(CAR_MODEL_URL).promise.catch(() => {});
+  preloadModel(CAR_MODEL_URL);
 }

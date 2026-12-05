@@ -9,11 +9,15 @@ Run headless Blender from the project root:
 ```bash
 blender -b --factory-startup --python tools/blender/split_car.py -- \
   art/porche_gt4_source.glb public/models/porsche_gt4.glb \
+  --parts-dir public/models/parts \
+  --manifest src/three/playground/carSlots.json \
   --blend art/porsche_gt4_parts.blend
 ```
 
 - Output axes match glTF / Three.js: `+Y` up, `-Z` front, `-X` left, centered on X/Z with tyres resting on `y = 0`.
+- Meshopt geometry compression (`EXT_meshopt_compression`) is enabled by default (pass `--no-compress` to disable), cutting `porsche_gt4.glb` from ~98 MB to ~25 MB and keeping per-version part files small (~18 KB – 3.4 MB).
 - Every exported node uses identity rotation `(0, 0, 0)` and identity scale `(1, 1, 1)` with its origin baked to its mounting pivot.
+- `--parts-dir` exports each swappable slot version to `public/models/parts/<slot>/<version>.glb` centered at `(0, 0, 0)`, and `--manifest` writes `src/three/playground/carSlots.json` recording each slot's `mount`, `size`, `parent`, and `versions` for lazy loading via `modelCache.js` / `carSlots.js`.
 
 ## Named Parts (`30` meshes)
 

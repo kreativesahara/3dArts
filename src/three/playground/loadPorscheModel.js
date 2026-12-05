@@ -5,6 +5,7 @@ import { CAR_MODEL_URL, loadModelBuffer } from './modelCache';
 import { createHologram } from './hologram';
 import { disposeObject } from './disposeObject';
 import { readCarParts, WHEEL_TAGS } from './carParts';
+import { CAR_SLOTS, loadSlotVersion } from './carSlots';
 
 /* ─────────────────────────────────────────────────────────────
    Loads the Porsche GLB and rigs it for animation:
@@ -57,7 +58,7 @@ function rigWheels(rig, model, carLength) {
     steer.attach(wheel);
     if (caliper) steer.attach(caliper);
 
-    wheels.push({ steer, spin: wheel, radius: Math.max(size.y, size.z) / 2, front: tag[0] === 'F', center });
+    wheels.push({ tag, steer, spin: wheel, radius: Math.max(size.y, size.z) / 2, front: tag[0] === 'F', center });
   }
 
   const fronts = wheels.filter((w) => w.front);
@@ -103,7 +104,8 @@ export default async function loadPorscheModel({ renderer, scene, camera, floorY
   const box = new THREE.Box3().setFromObject(model);
   const rawSize = box.getSize(new THREE.Vector3());
   const targetLength = isMobile ? 5.5 : 7.5;
-  model.scale.multiplyScalar(targetLength / Math.max(rawSize.x, rawSize.y, rawSize.z));
+  const modelScale = targetLength / Math.max(rawSize.x, rawSize.y, rawSize.z);
+  model.scale.multiplyScalar(modelScale);
   model.updateMatrixWorld(true);
   box.setFromObject(model);
   const center = box.getCenter(new THREE.Vector3());
@@ -153,6 +155,10 @@ export default async function loadPorscheModel({ renderer, scene, camera, floorY
 
   // ── Wheels ───────────────────────────────────────────────────
   const { wheels, wheelbase } = rigWheels(rig, model, size.z);
+  const wheelSteerByTag = Object.fromEntries(wheels.map((w) => [w.tag, w.steer]));
+  const slotVersions = Object.fromEntries(
+    Object.entries(CAR_SLOTS).map(([id, slot]) => [id, slot.defaultVersion])
+  );
 
   // ── Place in the garage ──────────────────────────────────────
   rig.rotation.y = SHOWROOM_YAW;
@@ -177,52 +183,122 @@ export default async function loadPorscheModel({ renderer, scene, camera, floorY
 
   let holoDisposed = false;
 
-  /**
-   * Swaps an existing named car part with a replacement Object3D at
-   * the same mounting pivot, preserving child attachments (e.g. mirror
-   * on a door) and wiring shadows / envMap / paint materials.
-   */
-  function swapPart(name, replacement) {
-    const current = parts.parts[name];
-    if (!current || !replacement || !current.parent) return false;
-    const parent = current.parent;
-    replacement.name = name;
-    replacement.position.copy(current.position);
-    replacement.rotation.copy(current.rotation);
-    replacement.scale.copy(current.scale);
+  function disposeReplacedPart(obj) {
+    // Detach shared car envMap before disposing so swapping a part never frees sky reflections.
+    obj.traverse((o) => {
+      if (!o.isMesh) return;
+      const idx = meshes.indexOf(o);
+      if (idx !== -1) meshes.splice(idx, 1);
+      forEachMaterial(o, (m) => {
+        if (m.envMap === envMap) m.envMap = null;
+        const pIdx = paintMaterials.indexOf(m);
+        if (pIdx !== -1) paintMaterials.splice(pIdx, 1);
+        const h = holoFor.get(m);
+        if (h) {
+          const hpIdx = paintMaterials.indexOf(h);
+          if (hpIdx !== -1) paintMaterials.splice(hpIdx, 1);
+          holoFor.delete(m);
+        }
+      });
+    });
+    disposeObject(obj);
+  }
 
-    // Preserve any nested child parts mounted onto this part (e.g. mirror_L on door_L).
-    while (current.children.length > 0) {
-      const child = current.children[0];
-      if (child.isObject3D && parts.parts[child.name] === child) {
-        replacement.add(child);
-      } else {
-        current.remove(child);
+  /**
+   * Swaps an existing (or cleared) slot with a replacement Object3D at
+   * the slot's recorded mount point, preserving child attachments.
+   */
+  function swapPart(name, replacement, slotMeta = CAR_SLOTS[name]) {
+    const current = parts.parts[name] || null;
+    const isHubMounted = name.startsWith('wheel_') || name.startsWith('caliper_');
+    const hubTag = isHubMounted ? name.slice(-2) : null;
+    const targetParent = current?.parent
+      || (isHubMounted ? wheelSteerByTag[hubTag] : null)
+      || (slotMeta?.parent ? parts.parts[slotMeta.parent] : null)
+      || model;
+    if (!targetParent) return false;
+
+    const savedChildren = [];
+    if (current) {
+      while (current.children.length > 0) {
+        const child = current.children[0];
+        if (child.isObject3D && parts.parts[child.name] === child) {
+          savedChildren.push(child);
+          current.remove(child);
+        } else {
+          current.remove(child);
+        }
       }
+      targetParent.remove(current);
+      disposeReplacedPart(current);
     }
 
-    parent.add(replacement);
-    parent.remove(current);
+    if (!replacement) {
+      // Slot cleared (e.g. aero wing delete); keep any nested parts on model if needed.
+      savedChildren.forEach((child) => model.add(child));
+      parts.parts[name] = null;
+      return true;
+    }
+
+    replacement.name = name;
+    if (isHubMounted) {
+      replacement.position.set(0, 0, 0);
+      replacement.rotation.set(0, 0, 0);
+      replacement.scale.setScalar(modelScale);
+    } else if (slotMeta?.mount) {
+      replacement.position.set(slotMeta.mount[0], slotMeta.mount[1], slotMeta.mount[2]);
+      replacement.rotation.set(0, 0, 0);
+      replacement.scale.set(1, 1, 1);
+    }
+    savedChildren.forEach((child) => replacement.add(child));
+    targetParent.add(replacement);
     parts.parts[name] = replacement;
 
+    const activeColor = paintMaterials[0]?.color?.clone() || null;
+    const activeEnv = holoFor.keys().next().value?.envMapIntensity;
     replacement.traverse((o) => {
       if (!o.isMesh) return;
       o.castShadow = true;
       o.receiveShadow = true;
+      meshes.push(o);
       forEachMaterial(o, (m) => {
-        if (envMap && m.isMeshStandardMaterial) m.envMap = envMap;
-        if (!holoFor.has(m)) holoFor.set(m, m);
-        if (m.name === 'paint' && !paintMaterials.includes(m)) paintMaterials.push(m);
+        if (envMap && m.isMeshStandardMaterial) {
+          m.envMap = envMap;
+          if (typeof activeEnv === 'number') m.envMapIntensity = activeEnv;
+        }
+        if (m.name === 'paint') {
+          if (activeColor) m.color.copy(activeColor);
+          if (!paintMaterials.includes(m)) paintMaterials.push(m);
+        }
+        if (!holoFor.has(m)) {
+          const holo = holoDisposed ? m : hologram.wrap(m);
+          if (holo !== m && activeColor && m.name === 'paint') holo.color.copy(activeColor);
+          holoFor.set(m, holo);
+        }
       });
+      o.userData.cleanMaterial = o.material;
+      o.userData.holoMaterial = Array.isArray(o.material)
+        ? o.material.map((m) => holoFor.get(m))
+        : holoFor.get(o.material);
+      if (!holoDisposed) o.material = o.userData.holoMaterial;
     });
 
-    const doorEntry = parts.doors.find((d) => d.hinge === current);
+    const doorEntry = parts.doors.find((d) => d.hinge === current || `door_${d.side === 'left' ? 'L' : 'R'}` === name);
     if (doorEntry) doorEntry.hinge = replacement;
-    const wheelEntry = wheels.find((w) => w.spin === current);
+    const wheelEntry = wheels.find((w) => w.spin === current || `wheel_${w.tag}` === name);
     if (wheelEntry) wheelEntry.spin = replacement;
 
-    disposeObject(current);
     return true;
+  }
+
+  /** Downloads (on demand) and mounts a specific version for `slotId`. */
+  async function selectSlotVersion(slotId, versionId, { onProgress } = {}) {
+    if (!CAR_SLOTS[slotId]) return false;
+    const res = await loadSlotVersion(slotId, versionId, { onProgress, signal });
+    if (!res || signal.aborted) return false;
+    const ok = swapPart(slotId, res.node, res.slot);
+    if (ok) slotVersions[slotId] = versionId;
+    return ok;
   }
 
   return {
@@ -231,14 +307,21 @@ export default async function loadPorscheModel({ renderer, scene, camera, floorY
     wheels,
     wheelbase,
     parts: parts.parts,
+    slots: CAR_SLOTS,
+    getSlotVersions: () => ({ ...slotVersions }),
+    selectSlotVersion,
     swapPart,
     doors: parts.doors,
     /** Clean lamp materials by role and side (see carParts.js). */
     lamps: parts.lights,
     lampAnchors: parts.anchors,
     paintMaterials,
-    cleanMaterials: [...holoFor.keys()],
-    holoMaterials: [...holoFor.values()],
+    get cleanMaterials() {
+      return [...holoFor.keys()];
+    },
+    get holoMaterials() {
+      return [...holoFor.values()];
+    },
     hologram,
     showroomYaw: SHOWROOM_YAW,
     size: { length: size.z, width: size.x, height: size.y },
@@ -248,7 +331,9 @@ export default async function loadPorscheModel({ renderer, scene, camera, floorY
       applyMaterialSet('clean');
       if (!holoDisposed) {
         holoDisposed = true;
-        holoFor.forEach((m) => m.dispose());
+        holoFor.forEach((holo, clean) => {
+          if (holo !== clean) holo.dispose();
+        });
         for (let i = paintMaterials.length - 1; i >= 0; i--) {
           if (paintMaterials[i].name.endsWith('(hologram)')) paintMaterials.splice(i, 1);
         }

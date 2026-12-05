@@ -7,6 +7,7 @@ import PlaygroundLoader from '../components/playground/PlaygroundLoader';
 import PlaygroundSpecs from '../components/playground/PlaygroundSpecs';
 import PlaygroundControls from '../components/playground/PlaygroundControls';
 import GarageToolbar from '../components/playground/GarageToolbar';
+import CarSlotsPanel from '../components/playground/CarSlotsPanel';
 import PlaygroundReviewController from '../components/playground/PlaygroundReviewController';
 import CarElectricsPanel from '../components/playground/CarElectricsPanel';
 import useGarageScene from '../three/playground/useGarageScene';
@@ -128,6 +129,7 @@ const Playground = () => {
             turntableActive={cameraMode === 'turntable'}
             className="mt-[50px]"
           />
+          <CarSlotsPanel isLoaded={isLoaded} api={api} />
         </div>
       )}
 
