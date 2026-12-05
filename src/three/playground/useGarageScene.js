@@ -70,6 +70,8 @@ const idleApi = () => ({
   toggleBayDoor: () => true,
   subscribeBayDoor: () => () => { },
   resetCar: () => { },
+  getCarParts: () => [],
+  swapCarPart: () => false,
   subscribeElectrics: () => () => { },
   getElectrics: () => null,
   cameraMode: 'intro',
@@ -348,6 +350,8 @@ export default function useGarageScene(options = {}) {
         renderer.shadowMap.needsUpdate = true;
         cameraRig.setView(cameraRig.isDriving ? 'drive' : 'front', car);
       },
+      getCarParts: () => (car ? Object.keys(car.parts) : []),
+      swapCarPart: (name, replacement) => (car ? car.swapPart(name, replacement) : false),
     });
 
     // ── Load the car ──────────────────────────────────────────

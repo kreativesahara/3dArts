@@ -176,11 +176,62 @@ export default async function loadPorscheModel({ renderer, scene, camera, floorY
   }
 
   let holoDisposed = false;
+
+  /**
+   * Swaps an existing named car part with a replacement Object3D at
+   * the same mounting pivot, preserving child attachments (e.g. mirror
+   * on a door) and wiring shadows / envMap / paint materials.
+   */
+  function swapPart(name, replacement) {
+    const current = parts.parts[name];
+    if (!current || !replacement || !current.parent) return false;
+    const parent = current.parent;
+    replacement.name = name;
+    replacement.position.copy(current.position);
+    replacement.rotation.copy(current.rotation);
+    replacement.scale.copy(current.scale);
+
+    // Preserve any nested child parts mounted onto this part (e.g. mirror_L on door_L).
+    while (current.children.length > 0) {
+      const child = current.children[0];
+      if (child.isObject3D && parts.parts[child.name] === child) {
+        replacement.add(child);
+      } else {
+        current.remove(child);
+      }
+    }
+
+    parent.add(replacement);
+    parent.remove(current);
+    parts.parts[name] = replacement;
+
+    replacement.traverse((o) => {
+      if (!o.isMesh) return;
+      o.castShadow = true;
+      o.receiveShadow = true;
+      forEachMaterial(o, (m) => {
+        if (envMap && m.isMeshStandardMaterial) m.envMap = envMap;
+        if (!holoFor.has(m)) holoFor.set(m, m);
+        if (m.name === 'paint' && !paintMaterials.includes(m)) paintMaterials.push(m);
+      });
+    });
+
+    const doorEntry = parts.doors.find((d) => d.hinge === current);
+    if (doorEntry) doorEntry.hinge = replacement;
+    const wheelEntry = wheels.find((w) => w.spin === current);
+    if (wheelEntry) wheelEntry.spin = replacement;
+
+    disposeObject(current);
+    return true;
+  }
+
   return {
     rig,
     body,
     wheels,
     wheelbase,
+    parts: parts.parts,
+    swapPart,
     doors: parts.doors,
     /** Clean lamp materials by role and side (see carParts.js). */
     lamps: parts.lights,

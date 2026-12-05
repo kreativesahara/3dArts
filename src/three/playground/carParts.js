@@ -25,6 +25,38 @@ import * as THREE from 'three';
 const SIDES = { L: 'left', R: 'right' };
 const DOOR_OPEN_ANGLE = THREE.MathUtils.degToRad(64);
 export const WHEEL_TAGS = ['FL', 'FR', 'RL', 'RR'];
+export const CAR_PART_NAMES = [
+  'bonnet',
+  'caliper_FL',
+  'caliper_FR',
+  'caliper_RL',
+  'caliper_RR',
+  'chassis',
+  'diffuser',
+  'door_L',
+  'door_R',
+  'front_bumper',
+  'glass',
+  'headlamp_L',
+  'headlamp_R',
+  'interior',
+  'mirror_L',
+  'mirror_R',
+  'plate_front',
+  'plate_rear',
+  'rear_bumper',
+  'rear_hatch',
+  'shell',
+  'side_intake_L',
+  'side_intake_R',
+  'taillamp_L',
+  'taillamp_R',
+  'wheel_FL',
+  'wheel_FR',
+  'wheel_RL',
+  'wheel_RR',
+  'wing',
+];
 
 // Lamp unit → material role → electrics group.
 const LAMP_ROLES = {
@@ -85,13 +117,20 @@ export function readCarParts(model) {
   };
   const pair = (name) => [anchor(`${name}_L`), anchor(`${name}_R`)];
 
+  const parts = {};
+  for (const name of CAR_PART_NAMES) {
+    const node = find(model, name);
+    if (node) parts[name] = node;
+  }
+
   const doors = Object.entries(SIDES)
-    .map(([tag, side]) => ({ side, hinge: find(model, `door_${tag}`) }))
+    .map(([tag, side]) => ({ side, hinge: parts[`door_${tag}`] ?? null }))
     .filter((d) => d.hinge)
     // Swinging out: the rear edge moves away from the car.
     .map((d) => ({ ...d, openAngle: (d.side === 'left' ? -1 : 1) * DOOR_OPEN_ANGLE }));
 
   return {
+    parts,
     lights: collectLamps(model),
     doors,
     anchors: {
