@@ -1,7 +1,8 @@
 import { clamp, damp, stepSpring } from './math';
 
 /* ─────────────────────────────────────────────────────────────
-   Keyboard input. WASD + arrows, Space to rev.
+   Keyboard input. WASD + arrows, Space to rev, plus one-shot
+   switches for the electrics (see ACTION_KEYS).
    - Ignores keys while typing in form fields.
    - Space is only taken while `captureSpace()` says so (driving),
      so it still scrolls the page / presses buttons otherwise.
@@ -15,9 +16,19 @@ const KEY_MAP = {
   d: 'right', arrowright: 'right',
 };
 
+/** One-shot switches: fire once per press, auto-repeat ignored. */
+export const ACTION_KEYS = {
+  q: 'indicatorLeft',
+  e: 'indicatorRight',
+  h: 'hazard',
+  l: 'lights',
+  z: 'doorLeft',
+  c: 'doorRight',
+};
+
 export const NO_INPUT = Object.freeze({ forward: false, back: false, left: false, right: false, rev: false });
 
-export function createKeyboardInput({ captureSpace = () => false } = {}) {
+export function createKeyboardInput({ captureSpace = () => false, onAction } = {}) {
   const state = { forward: false, back: false, left: false, right: false, rev: false };
 
   const isTyping = (e) => {
@@ -38,7 +49,12 @@ export function createKeyboardInput({ captureSpace = () => false } = {}) {
       state.rev = down;
       return;
     }
-    const action = KEY_MAP[e.key.toLowerCase()];
+    const key = e.key.toLowerCase();
+    if (down && ACTION_KEYS[key]) {
+      if (!e.repeat) onAction?.(ACTION_KEYS[key]);
+      return;
+    }
+    const action = KEY_MAP[key];
     if (!action) return;
     state[action] = down;
     if (e.key.startsWith('Arrow')) e.preventDefault(); // don't scroll the page

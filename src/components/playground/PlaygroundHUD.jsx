@@ -94,7 +94,7 @@ const SHIFT_LEDS = [
 const ShiftLights = ({ rpm }) => {
   const flash = rpm >= 7800; // on the limiter: everything blinks
   return (
-    <div className="flex gap-1 justify-center mb-1" aria-hidden="true">
+    <div className="flex gap-1 justify-center" aria-hidden="true">
       {SHIFT_LEDS.map(({ at, color }) => {
         const on = rpm >= at;
         return (
@@ -111,6 +111,30 @@ const ShiftLights = ({ rpm }) => {
     </div>
   );
 };
+
+/* Dashboard telltales: indicator arrows flash with the relay,
+   green lamp for dipped beam, blue for main beam. */
+const Telltale = ({ on, color, children, label }) => (
+  <span
+    aria-hidden={!on}
+    aria-label={on ? label : undefined}
+    className="transition-opacity duration-75"
+    style={{ color, opacity: on ? 1 : 0.12, filter: on ? `drop-shadow(0 0 4px ${color})` : 'none' }}
+  >
+    {children}
+  </span>
+);
+const TellArrow = ({ dir }) => (
+  <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    {dir === 'left' ? <path d="M2 12 12 3v6h10v6H12v6z" /> : <path d="M22 12 12 3v6H2v6h10v6z" />}
+  </svg>
+);
+const TellBeam = () => (
+  <svg width="14" height="12" viewBox="0 0 28 24" fill="currentColor" aria-hidden="true">
+    <path d="M12 4C6 4 3 8 3 12s3 8 9 8c2 0 3-3 3-8s-1-8-3-8z" />
+    <path d="M18 6h8M18 10h8M18 14h8M18 18h8" stroke="currentColor" strokeWidth="2.5" />
+  </svg>
+);
 
 const SoundIcon = ({ on }) => (
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -138,6 +162,13 @@ const PlaygroundHUD = ({ isLoaded, api }) => {
   const [soundOn, setSoundOn] = useState(() => api.current.getSoundEnabled());
   const [revving, setRevving] = useState(false);
   const soundSupported = api.current.soundSupported;
+  const [elec, setElec] = useState(null);
+
+  useEffect(() => {
+    if (!isLoaded) return undefined;
+    return api.current.subscribeElectrics(setElec);
+  }, [api, isLoaded]);
+  const blink = (side) => !!elec?.blinkOn && (elec.hazard || elec.indicator === side);
 
   useEffect(() => {
     if (!isLoaded) return undefined;
@@ -177,7 +208,23 @@ const PlaygroundHUD = ({ isLoaded, api }) => {
           <div className="flex items-end gap-3">
             {/* Glass card */}
             <div className="bg-black/65 backdrop-blur-xl border border-white/10 rounded-2xl px-4 py-3 shadow-[0_10px_30px_rgba(0,0,0,0.6)]">
-              <ShiftLights rpm={rpm} />
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <Telltale on={blink('left')} color="#22c55e" label="Left indicator">
+                  <TellArrow dir="left" />
+                </Telltale>
+                <ShiftLights rpm={rpm} />
+                <span className="flex items-center gap-1.5">
+                  <Telltale on={elec?.lights === 'low'} color="#22c55e" label="Dipped beam">
+                    <TellBeam />
+                  </Telltale>
+                  <Telltale on={elec?.lights === 'high'} color="#38bdf8" label="Main beam">
+                    <TellBeam />
+                  </Telltale>
+                  <Telltale on={blink('right')} color="#22c55e" label="Right indicator">
+                    <TellArrow dir="right" />
+                  </Telltale>
+                </span>
+              </div>
               <div className="flex items-center gap-4">
                 {/* RPM */}
                 <Gauge
@@ -264,6 +311,8 @@ const PlaygroundHUD = ({ isLoaded, api }) => {
             <span>A D steer</span>
             <span>·</span>
             <span>SPACE rev</span>
+            <span>·</span>
+            <span>Q E indicators · H hazards · L lights · Z C doors</span>
             <span className="hidden md:inline">·</span>
             <span className="hidden md:inline">🖱 Drag to orbit</span>
           </div>

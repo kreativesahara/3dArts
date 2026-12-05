@@ -4,6 +4,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { CAR_MODEL_URL, loadModelBuffer } from './modelCache';
 import { createHologram } from './hologram';
 import { disposeObject } from './disposeObject';
+import { carveCarParts } from './carParts';
 
 /* ─────────────────────────────────────────────────────────────
    Loads the Porsche GLB and rigs it for animation:
@@ -11,6 +12,7 @@ import { disposeObject } from './disposeObject';
      CarRig  (Group)  ← position + yaw; the physics drives this
      ├─ CarBody (Group) ← pitch + roll; the "sprung" mass
      │   └─ gltf.scene (scaled, centred, sitting on y = 0)
+     │   └─ DoorHinge_left/right ← door panels carved out of the body
      └─ Wheel_i  steer pivot (yaw)  ← front wheels only
          └─ spin pivot (axle)        ← rolls with speed
              └─ tyre, rim, brake disc meshes (calipers stay on
@@ -156,6 +158,10 @@ export default async function loadPorscheModel({ renderer, scene, camera, floorY
   box.setFromObject(model);
   const size = box.getSize(new THREE.Vector3());
 
+  // ── Carve doors + per-side lamp segments (before materials are
+  //    cloned, so the new parts join both material sets) ─────────
+  const parts = carveCarParts(model, size);
+
   // ── Materials: one hologram clone per *unique* material ──────
   // Cloning per mesh (as before) broke sharing: Body_Color is used
   // by three meshes, so recolouring only ever changed one panel.
@@ -199,6 +205,8 @@ export default async function loadPorscheModel({ renderer, scene, camera, floorY
     if (best) paintMaterials.push(best, holoFor.get(best));
   }
 
+  const doors = parts.mountDoors(body);
+
   // ── Wheels ───────────────────────────────────────────────────
   const { wheels, wheelbase } = rigWheels(rig, model, size.z);
 
@@ -229,6 +237,10 @@ export default async function loadPorscheModel({ renderer, scene, camera, floorY
     body,
     wheels,
     wheelbase,
+    doors,
+    /** Clean lamp materials by role and side (see carParts.js). */
+    lamps: parts.lights,
+    lampAnchors: parts.anchors,
     paintMaterials,
     cleanMaterials: [...holoFor.keys()],
     holoMaterials: [...holoFor.values()],

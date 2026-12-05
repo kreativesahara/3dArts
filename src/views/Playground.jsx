@@ -8,6 +8,7 @@ import PlaygroundSpecs from '../components/playground/PlaygroundSpecs';
 import PlaygroundControls from '../components/playground/PlaygroundControls';
 import GarageToolbar from '../components/playground/GarageToolbar';
 import PlaygroundReviewController from '../components/playground/PlaygroundReviewController';
+import CarElectricsPanel from '../components/playground/CarElectricsPanel';
 import useGarageScene from '../three/playground/useGarageScene';
 
 const INITIAL_LOAD = { phase: 'downloading', loaded: 0, total: 0 };
@@ -87,6 +88,9 @@ const Playground = () => {
       {/* Live speedometer HUD — drive mode only */}
       {isDriving && <PlaygroundHUD isLoaded={isLoaded} api={api} />}
 
+      {/* Electrics: indicators, hazards, lights, doors (all modes) */}
+      <CarElectricsPanel isLoaded={isLoaded} api={api} raised={isDriving} />
+
       {/* Specs panel: visible only in non-drive camera views and when not reviewing a feature */}
       {!isDriving && !activeFeature && <PlaygroundSpecs isLoaded={isLoaded} />}
 
@@ -130,7 +134,7 @@ const Playground = () => {
       {/* Full-screen canvas */}
       <canvas
         ref={canvasRef}
-        aria-label="Interactive 3D garage with a Porsche 911 GT4. Use the panels to change views, or choose Drive and use WASD or the arrow keys."
+        aria-label="Interactive 3D garage with a Porsche 911 GT4. Use the panels to change views, or choose Drive and use WASD or the arrow keys. Q and E indicators, H hazards, L lights, Z and C doors."
         className="block w-full h-screen m-0 border-0 rounded-none cursor-crosshair touch-none"
       />
     </div>

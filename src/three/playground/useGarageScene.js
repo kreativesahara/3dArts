@@ -13,6 +13,7 @@ import { createPostProcessing } from './postprocessing';
 import { createEngineModel } from './engineModel';
 import { createAudioContext, createEngineSound } from './engineSound';
 import { createExhaustFx } from './exhaustFx';
+import { createCarElectrics, createElectricLights } from './carElectrics';
 import { disposeObject } from './disposeObject';
 import { easeInOutSine, isMobileViewport, prefersReducedMotion } from './math';
 
@@ -58,6 +59,13 @@ const idleApi = () => ({
   getSoundEnabled: () => readSoundPref(),
   setRev: () => {},
   soundSupported: soundSupported(),
+  toggleIndicator: () => {},
+  toggleHazard: () => {},
+  cycleLights: () => {},
+  setLights: () => {},
+  toggleDoor: () => {},
+  subscribeElectrics: () => () => {},
+  getElectrics: () => null,
   cameraMode: 'intro',
 });
 
@@ -124,6 +132,7 @@ export default function useGarageScene(options = {}) {
 
     const garage = buildGarage(scene);
     const lights = buildLighting(scene);
+    const carLights = createElectricLights(scene); // before any compile: fixed light count
     const post = createPostProcessing(renderer, scene, camera, { msaa: isMobile ? 0 : 4 });
     const lighting = createLightingDirector({ lights, scene, bloomPass: post.bloom, garage });
     lighting.setMode('neon', { instant: true });
@@ -141,7 +150,10 @@ export default function useGarageScene(options = {}) {
         emit('onCameraModeChange', mode);
       },
     });
-    const input = createKeyboardInput({ captureSpace: () => cameraRig.isDriving });
+    const input = createKeyboardInput({
+      captureSpace: () => cameraRig.isDriving,
+      onAction: (name) => runAction(name),
+    });
 
     // ── Engine + sound ────────────────────────────────────────
     const engine = createEngineModel();
@@ -183,6 +195,29 @@ export default function useGarageScene(options = {}) {
     const reveal = { t: 0, done: false };
     const paint = { from: new THREE.Color(), to: new THREE.Color(), now: new THREE.Color(), t: 1 };
     let exhaust = null;
+    let electrics = null;
+    let electricsState = null;
+    const electricsListeners = new Set();
+    const speedRatioNow = () => (controller ? controller.speed / controller.config.maxSpeed : 0);
+
+    // Every electrics control is a user gesture: a chance to unlock audio
+    // so the relay ticks and door thunks are heard even in the showroom.
+    const withElectrics = (fn) => {
+      if (!electrics) return;
+      ensureAudio();
+      fn(electrics);
+    };
+    function runAction(name) {
+      const api = apiRef.current;
+      ({
+        indicatorLeft: () => api.toggleIndicator('left'),
+        indicatorRight: () => api.toggleIndicator('right'),
+        hazard: () => api.toggleHazard(),
+        lights: () => api.cycleLights(),
+        doorLeft: () => api.toggleDoor('left'),
+        doorRight: () => api.toggleDoor('right'),
+      })[name]?.();
+    }
     const telemetryListeners = new Set();
     let lastTelemetryEmit = 0;
     const lastTelemetry = { speedRatio: -1, rpm: -1, gear: '' };
@@ -247,6 +282,25 @@ export default function useGarageScene(options = {}) {
         if (on) ensureAudio();
       },
       soundSupported: soundSupported(),
+
+      // ── Electrics ──
+      toggleIndicator: (side) => withElectrics((e) => e.toggleIndicator(side)),
+      toggleHazard: () => withElectrics((e) => e.toggleHazard()),
+      cycleLights: () => withElectrics((e) => e.cycleLights()),
+      setLights: (mode) => withElectrics((e) => e.setLights(mode)),
+      /** @returns false if the door can't open right now (moving). */
+      toggleDoor(side) {
+        let ok = false;
+        withElectrics((e) => (ok = e.toggleDoor(side, speedRatioNow())));
+        return ok;
+      },
+      /** fn(state) on every change: indicator, hazard, lights, doors, brake, reverse, blinkOn. */
+      subscribeElectrics(fn) {
+        electricsListeners.add(fn);
+        if (electricsState) fn(electricsState);
+        return () => electricsListeners.delete(fn);
+      },
+      getElectrics: () => electricsState,
     });
 
     // ── Load the car ──────────────────────────────────────────
@@ -271,6 +325,21 @@ export default function useGarageScene(options = {}) {
         controller = createCarController(car, { bounds: garage.bounds, obstacles: garage.obstacles });
         scene.add(car.rig);
         exhaust = createExhaustFx(car, { scene, renderer, camera, maxParticles: isMobile ? 90 : 180 });
+        electrics = createCarElectrics(car, carLights, {
+          reducedMotion,
+          onSound: (name) => {
+            // Never let an audio problem break the frame loop.
+            try {
+              audio?.playSfx(name);
+            } catch (err) {
+              console.warn('[garage] sfx failed', err);
+            }
+          },
+          onChange: (state) => {
+            electricsState = state;
+            electricsListeners.forEach((fn) => fn(state));
+          },
+        });
         lighting.setEnvTargets([...car.cleanMaterials, ...car.holoMaterials]);
         lights.followTarget(car.rig.position);
         renderer.shadowMap.needsUpdate = true;
@@ -376,6 +445,13 @@ export default function useGarageScene(options = {}) {
           renderer.shadowMap.needsUpdate = true;
         }
         updateEngine(dt, keys, result.speedRatio, driving);
+        const elec = electrics.update(dt, {
+          driving,
+          keys,
+          speedRatio: speedRatioNow(),
+          gear: engineState.gear,
+        });
+        if (elec.moving) renderer.shadowMap.needsUpdate = true;
         emitTelemetry(result.speedRatio, engineState.rpm, engineState.gear, elapsed);
       }
 
@@ -405,6 +481,7 @@ export default function useGarageScene(options = {}) {
       cameraRig.dispose();
       controls.dispose();
       telemetryListeners.clear();
+      electricsListeners.clear();
       apiRef.current = idleApi();
       audio?.dispose();
 
@@ -413,6 +490,7 @@ export default function useGarageScene(options = {}) {
         scene.remove(car.rig);
         car.dispose();
       }
+      carLights.dispose();
       garage.dispose();
       disposeObject(scene);
       envTarget.dispose();

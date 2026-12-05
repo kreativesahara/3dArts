@@ -21,6 +21,8 @@ import { clamp } from './math';
        • gearbox whine, louder in reverse (straight-cut gears)
        • starter motor while cranking
        • overrun crackles / shift pops: short noise + thump bursts
+       • electrics: flasher relay tick-tock, switch clicks, door
+                  unlatch and the shut "thunk" (playSfx)
 
    Bus:  voices → distance → stereo pan → master → compressor
    ───────────────────────────────────────────────────────────── */
@@ -221,17 +223,85 @@ export function createEngineSound(ctx, { volume = 0.6, random = Math.random } = 
     };
   }
 
+  // One-shot "electrics" sounds: a click is a few ms of filtered
+  // noise plus a short resonant ping; the door thunk is a low,
+  // heavily damped thump with a muffled noise body.
+  function click(t, { freq = 1800, level = 0.2, decay = 0.012, grit = 0.6 } = {}) {
+    const src = ctx.createBufferSource();
+    src.buffer = noise;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'bandpass';
+    hp.frequency.value = freq;
+    hp.Q.value = 2.5;
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0, t);
+    env.gain.linearRampToValueAtTime(level * grit, t + 0.0008);
+    env.gain.exponentialRampToValueAtTime(0.0003, t + decay);
+    src.connect(hp).connect(env).connect(distance);
+    src.start(t, random(), decay + 0.02);
+
+    const ping = ctx.createOscillator();
+    ping.frequency.value = freq * 0.55;
+    const pingEnv = ctx.createGain();
+    pingEnv.gain.setValueAtTime(level * 0.5, t);
+    pingEnv.gain.exponentialRampToValueAtTime(0.0003, t + decay * 1.6);
+    ping.connect(pingEnv).connect(distance);
+    ping.start(t);
+    ping.stop(t + decay * 2);
+    ping.onended = () => [src, hp, env, ping, pingEnv].forEach((n) => n.disconnect());
+  }
+
+  function thunk(t) {
+    const body = ctx.createOscillator();
+    body.frequency.setValueAtTime(95, t);
+    body.frequency.exponentialRampToValueAtTime(42, t + 0.12);
+    const bodyEnv = ctx.createGain();
+    bodyEnv.gain.setValueAtTime(0, t);
+    bodyEnv.gain.linearRampToValueAtTime(0.9, t + 0.004);
+    bodyEnv.gain.exponentialRampToValueAtTime(0.0005, t + 0.22);
+    body.connect(bodyEnv).connect(distance);
+    body.start(t);
+    body.stop(t + 0.25);
+
+    const src = ctx.createBufferSource();
+    src.buffer = noise;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 520;
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0, t);
+    env.gain.linearRampToValueAtTime(0.7, t + 0.003);
+    env.gain.exponentialRampToValueAtTime(0.0005, t + 0.11);
+    src.connect(lp).connect(env).connect(distance);
+    src.start(t, random(), 0.15);
+    body.onended = () => [body, bodyEnv, src, lp, env].forEach((n) => n.disconnect());
+    click(t + 0.01, { freq: 2600, level: 0.12, decay: 0.02 }); // the latch catching
+  }
+
+  const SFX = {
+    tick: (t) => click(t, { freq: 2100, level: 0.22 }),
+    tock: (t) => click(t, { freq: 1500, level: 0.16 }),
+    switch: (t) => click(t, { freq: 3000, level: 0.14, decay: 0.008 }),
+    unlatch: (t) => {
+      click(t, { freq: 2400, level: 0.2, decay: 0.02 });
+      click(t + 0.045, { freq: 900, level: 0.25, decay: 0.05, grit: 1 });
+    },
+    thunk,
+  };
+
   // ── Activity / visibility ───────────────────────────────────
   let muted = false;
   let active = false;
+  let awakeUntil = 0; // one-shot sounds keep the context up briefly
   let suspendTimer = 0;
 
-  const wantRunning = () => active && !muted && !document.hidden;
+  const wantRunning = () => (active || performance.now() < awakeUntil) && !muted && !document.hidden;
   function syncContext() {
     clearTimeout(suspendTimer);
     if (ctx.state === 'closed') return;
     if (wantRunning()) {
       if (ctx.state !== 'running') ctx.resume().catch(() => {});
+      if (!active) suspendTimer = setTimeout(syncContext, Math.max(50, awakeUntil - performance.now() + 50));
     } else {
       // Let the fade finish, then stop burning CPU.
       suspendTimer = setTimeout(() => {
@@ -248,6 +318,15 @@ export function createEngineSound(ctx, { volume = 0.6, random = Math.random } = 
     /** Call from a user gesture at least once so the browser allows audio. */
     unlock() {
       if (ctx.state !== 'running' && ctx.state !== 'closed') ctx.resume().catch(() => {});
+    },
+
+    /** One-shot: tick | tock | switch | unlatch | thunk */
+    playSfx(name) {
+      const fn = SFX[name];
+      if (!fn || muted || ctx.state === 'closed') return;
+      awakeUntil = Math.max(awakeUntil, performance.now() + 1500);
+      syncContext();
+      fn(ctx.currentTime + 0.005);
     },
 
     setMuted(m) {
