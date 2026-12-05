@@ -21,6 +21,7 @@ import { exportObjectToGlbBuffer, triggerBlobDownload } from './exportPart';
 import { FULL_CAR_SLOT_ID, listStoredParts, parseCarSignLines, parseUploadedPart } from './partStorage';
 import { createPartHighlight } from './partHighlight';
 import { BODY_WRAP_STYLES, FINISH_MAP, createPaintSystem } from './paintFinishes';
+import { createGarageMechanic } from './garageMechanic';
 import { disposeObject } from './disposeObject';
 import { clamp, easeInOutSine, isMobileViewport, prefersReducedMotion } from './math';
 
@@ -189,6 +190,7 @@ export default function useGarageScene(options = {}) {
     lighting.setMode('neon', { instant: true });
     const partHighlight = createPartHighlight(scene);
     const paintSystem = createPaintSystem();
+    const mechanic = createGarageMechanic(scene, { floorY: garage.bounds.floorY });
 
     const cameraRig = createCameraRig({
       camera,
@@ -587,6 +589,7 @@ export default function useGarageScene(options = {}) {
           syncBuildStats();
           if (persist) persistCurrentBuild();
           if (reveal.done) lighting.setEnvTargets(car.cleanMaterials);
+          mechanic.attendSlot(slotId);
           renderer.shadowMap.needsUpdate = true;
         }
         return ok;
@@ -651,6 +654,7 @@ export default function useGarageScene(options = {}) {
           syncBuildStats();
           if (persist) persistCurrentBuild();
           if (reveal.done) lighting.setEnvTargets(car.cleanMaterials);
+          mechanic.attendSlot(slotId);
           renderer.shadowMap.needsUpdate = true;
         }
         return ok;
@@ -960,6 +964,7 @@ export default function useGarageScene(options = {}) {
         while (cur && cur !== car.rig && !PICKABLE_SLOTS.has(cur.name)) cur = cur.parent;
         if (cur && PICKABLE_SLOTS.has(cur.name)) {
           setHoverSlot(cur, cur.name);
+          mechanic.attendSlot(cur.name);
           emit('onSlotPick', cur.name);
           if (autoFrame) apiRef.current.focusSlot(cur.name);
         }
@@ -1109,14 +1114,15 @@ export default function useGarageScene(options = {}) {
     }
 
     function updateEngine(dt, keys, speedRatio, driving, scrape = 0, slip = 0) {
-      if (driving && !engine.running) engine.start();
-      else if (!driving && engine.running) engine.stop();
+      const mechanicControls = !driving && mechanic.inCockpit;
+      if ((driving || mechanicControls) && !engine.running) engine.start();
+      else if (!driving && !mechanicControls && engine.running) engine.stop();
 
       engineState = engine.update(dt, {
         speed: controller.speed / controller.config.maxSpeed,
         throttle: keys.forward,
         brake: keys.back,
-        rev: driving && (keys.rev || uiRev),
+        rev: driving ? (keys.rev || uiRev) : mechanic.isRevving,
       });
 
       for (const e of engineState.events) {
@@ -1201,6 +1207,13 @@ export default function useGarageScene(options = {}) {
             rev: input.state.rev,
           }
           : NO_INPUT;
+        const mechHit = mechanic.update(dt, elapsed, car, electrics, driving, controller.speed);
+        if (mechHit) {
+          cameraRig.addTrauma(0.22 + mechHit.impact * 0.45);
+          collisionFx?.emitImpact({ ...mechHit, surface: 'prop' });
+          audio?.playCollision(Math.min(1, mechHit.impact * 0.85), 'prop');
+          renderer.shadowMap.needsUpdate = true;
+        }
         // Rock uses last frame's engine state; the engine needs this frame's speed.
         const result = controller.update(dt, keys, engineState, { rock: !reducedMotion });
         const col = result.collision;
@@ -1258,6 +1271,7 @@ export default function useGarageScene(options = {}) {
       canvas.removeEventListener('pointerup', onCanvasPointerUp);
       partHighlight.dispose();
       paintSystem.dispose();
+      mechanic.dispose();
       renderer.setAnimationLoop(null);
       resizeObserver.disconnect();
       input.dispose();

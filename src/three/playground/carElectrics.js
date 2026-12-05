@@ -280,9 +280,16 @@ export function createCarElectrics(car, sources, { reducedMotion = false, onSoun
     toggleDoor(side, speedRatio = 0) {
       const d = doors[side];
       if (!d) return false;
-      if (!d.open && Math.abs(speedRatio) > DOOR_AUTOCLOSE_SPEED) return false;
-      d.open = !d.open;
-      d.closing = !d.open;
+      return controls.setDoor(side, !d.open, speedRatio);
+    },
+    setDoor(side, open, speedRatio = 0) {
+      const d = doors[side];
+      if (!d) return false;
+      const want = !!open;
+      if (d.open === want) return true;
+      if (want && Math.abs(speedRatio) > DOOR_AUTOCLOSE_SPEED) return false;
+      d.open = want;
+      d.closing = !want;
       if (d.open) onSound?.('unlatch');
       if (reducedMotion) {
         d.spring.x = d.open ? d.openAngle : 0;
@@ -297,9 +304,16 @@ export function createCarElectrics(car, sources, { reducedMotion = false, onSoun
     togglePanel(id, speedRatio = 0) {
       const p = panels[id];
       if (!p) return false;
-      if (!p.open && Math.abs(speedRatio) > DOOR_AUTOCLOSE_SPEED) return false;
-      p.open = !p.open;
-      p.closing = !p.open;
+      return controls.setPanel(id, !p.open, speedRatio);
+    },
+    setPanel(id, open, speedRatio = 0) {
+      const p = panels[id];
+      if (!p) return false;
+      const want = !!open;
+      if (p.open === want) return true;
+      if (want && Math.abs(speedRatio) > DOOR_AUTOCLOSE_SPEED) return false;
+      p.open = want;
+      p.closing = !want;
       if (p.open) onSound?.('unlatch');
       if (reducedMotion) {
         p.spring.x = p.open ? p.openAngle : 0;
