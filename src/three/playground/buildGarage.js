@@ -7,8 +7,8 @@ export const GARAGE = {
   depth: 22,   // z
   height: 7,   // y
   floorY: -0.5,
-  doorHalfW: 5.6,
-  doorHeight: 5.2,
+  doorHalfW: 7.6,
+  doorHeight: 5.4,
 };
 
 /* ─────────────────────────────────────────────────────────────
@@ -440,6 +440,36 @@ export default function buildGarage(scene) {
   scene.add(shutterDrum);
   assets.push(shutterDrum);
 
+  // Animated sectional hangar bay door (slides up into header when open)
+  const bayDoor = new THREE.Group();
+  const panelMat = new THREE.MeshStandardMaterial({
+    color: 0x1d202c,
+    roughness: 0.65,
+    metalness: 0.35,
+  });
+  const ribMat = new THREE.MeshStandardMaterial({
+    color: 0x2f3548,
+    roughness: 0.5,
+    metalness: 0.5,
+  });
+  const slatCount = 6;
+  const slatH = doorH / slatCount;
+  for (let i = 0; i < slatCount; i++) {
+    const slat = new THREE.Mesh(new THREE.BoxGeometry(doorHalfW * 2 - 0.1, slatH - 0.06, 0.12), panelMat);
+    slat.position.y = slatH * (i + 0.5);
+    bayDoor.add(slat);
+    const rib = new THREE.Mesh(
+      new THREE.BoxGeometry(doorHalfW * 2 - 0.1, 0.05, 0.16),
+      i === 0 ? new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.5 }) : ribMat
+    );
+    rib.position.y = slatH * i + 0.04;
+    bayDoor.add(rib);
+  }
+  bayDoor.position.set(0, floorY + doorH, D / 2); // starts open
+  bayDoor.visible = false;
+  scene.add(bayDoor);
+  assets.push(bayDoor);
+
   // Portal neon frame + amber threshold strip
   const portalTrimMat = new THREE.MeshStandardMaterial({
     color: 0x00d4ff,
@@ -514,10 +544,10 @@ export default function buildGarage(scene) {
   const extSignTex = new THREE.CanvasTexture(extSignCanvas);
   extSignTex.anisotropy = 4;
   const extSign = new THREE.Mesh(
-    new THREE.PlaneGeometry(8.6, 1.45),
+    new THREE.PlaneGeometry(8.6, 1.2),
     new THREE.MeshBasicMaterial({ map: extSignTex, transparent: true, depthWrite: false })
   );
-  extSign.position.set(0, floorY + doorH + headerH * 0.55, D / 2 + wallThick / 2 + 0.04);
+  extSign.position.set(0, floorY + doorH + headerH * 0.5, D / 2 + wallThick / 2 + 0.04);
   scene.add(extSign);
   assets.push(extSign);
 
@@ -540,13 +570,24 @@ export default function buildGarage(scene) {
 
   // ── Collision data (XZ footprints, world units) ─────────────
   const bounds = { halfW: W / 2, halfD: D / 2, floorY, ceilingY: floorY + H, doorHalfW };
+  const bayDoorCollider = {
+    minX: -doorHalfW,
+    maxX: doorHalfW,
+    minZ: D / 2 - 0.25,
+    maxZ: D / 2 + 0.25,
+    disabled: true,
+  };
   const obstacles = [
     { minX: -8.6, maxX: -4.4, minZ: -D / 2, maxZ: -D / 2 + 2.0 },          // workbench
     { minX: 6.5, maxX: 8.4, minZ: -D / 2 + 1.0, maxZ: -D / 2 + 2.7 },      // oil drums
     { minX: 6.9, maxX: 8.1, minZ: 2.4, maxZ: 3.6 },                        // tyre stack
     { minX: -W / 2, maxX: -doorHalfW, minZ: D / 2 - 0.35, maxZ: D / 2 + 0.35 }, // front left pier
     { minX: doorHalfW, maxX: W / 2, minZ: D / 2 - 0.35, maxZ: D / 2 + 0.35 },   // front right pier
+    bayDoorCollider,
   ];
+
+  let bayDoorTarget = 1; // 1 = open, 0 = closed
+  let bayDoorProgress = 1;
 
   return {
     assets,
@@ -556,6 +597,26 @@ export default function buildGarage(scene) {
     shadowOpacity: shadowPlaneMat.opacity,
     tubeMaterial: tubeMat,
     tubeEmissive: tubeMat.emissiveIntensity,
+    isBayDoorOpen: () => bayDoorTarget === 1,
+    setBayDoorOpen(open, { instant = false } = {}) {
+      bayDoorTarget = open ? 1 : 0;
+      if (instant) {
+        bayDoorProgress = bayDoorTarget;
+        bayDoor.position.y = floorY + doorH * bayDoorProgress;
+        bayDoor.scale.y = Math.max(0.01, 1 - bayDoorProgress);
+        bayDoor.visible = bayDoorProgress < 0.99;
+        bayDoorCollider.disabled = bayDoorProgress >= 0.85;
+      }
+    },
+    updateBayDoor(dt) {
+      if (Math.abs(bayDoorTarget - bayDoorProgress) < 1e-4) return;
+      const step = Math.min(1, dt * 1.4);
+      bayDoorProgress += Math.sign(bayDoorTarget - bayDoorProgress) * Math.min(step, Math.abs(bayDoorTarget - bayDoorProgress));
+      bayDoor.position.y = floorY + doorH * bayDoorProgress;
+      bayDoor.scale.y = Math.max(0.01, 1 - bayDoorProgress);
+      bayDoor.visible = bayDoorProgress < 0.99;
+      bayDoorCollider.disabled = bayDoorProgress >= 0.85;
+    },
     dispose() {
       disposed = true;
     },

@@ -24,6 +24,7 @@ export const ACTION_KEYS = {
   l: 'lights',
   z: 'doorLeft',
   c: 'doorRight',
+  g: 'bayDoor',
   r: 'resetCar',
 };
 
@@ -164,6 +165,7 @@ export function createCarController(car, { bounds, obstacles = [], road = null }
     let nz = 0;
 
     for (const o of obstacles) {
+      if (o.disabled) continue;
       const dx1 = p.x + ex - o.minX; // penetration from the left
       const dx2 = o.maxX - (p.x - ex); // from the right
       const dz1 = p.z + ez - o.minZ;

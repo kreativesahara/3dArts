@@ -59,12 +59,15 @@ const idleApi = () => ({
   setSoundEnabled: () => {},
   getSoundEnabled: () => readSoundPref(),
   setRev: () => {},
+  setDriveInput: () => {},
   soundSupported: soundSupported(),
   toggleIndicator: () => {},
   toggleHazard: () => {},
   cycleLights: () => {},
   setLights: () => {},
   toggleDoor: () => {},
+  toggleBayDoor: () => true,
+  subscribeBayDoor: () => () => {},
   resetCar: () => {},
   subscribeElectrics: () => () => {},
   getElectrics: () => null,
@@ -165,6 +168,8 @@ export default function useGarageScene(options = {}) {
     let audio = null;
     let soundEnabled = readSoundPref();
     let uiRev = false;
+    const uiDrive = { forward: false, back: false, left: false, right: false };
+    const bayDoorListeners = new Set();
     const projected = new THREE.Vector3();
 
     function ensureAudio() {
@@ -221,6 +226,7 @@ export default function useGarageScene(options = {}) {
         lights: () => api.cycleLights(),
         doorLeft: () => api.toggleDoor('left'),
         doorRight: () => api.toggleDoor('right'),
+        bayDoor: () => api.toggleBayDoor(),
         resetCar: () => api.resetCar(),
       })[name]?.();
     }
@@ -241,6 +247,14 @@ export default function useGarageScene(options = {}) {
         return car?.paintMaterials[0]?.color.getHex() ?? null;
       },
       setCameraView(name) {
+        if (name === 'drive') {
+          if (car && !reveal.done) {
+            reveal.t = 1;
+            updateReveal(0, clock.elapsedTime);
+          }
+          garage.setBayDoorOpen(true);
+          bayDoorListeners.forEach((fn) => fn(true));
+        }
         cameraRig.setView(name, car);
       },
       focusFeature(camPos, lookAt) {
@@ -286,6 +300,23 @@ export default function useGarageScene(options = {}) {
       setRev(on) {
         uiRev = on;
         if (on) ensureAudio();
+      },
+      /** On-screen touch/pointer driving controls merged with keyboard input. */
+      setDriveInput(patch) {
+        Object.assign(uiDrive, patch);
+        if (patch.forward || patch.back || patch.left || patch.right) ensureAudio();
+      },
+      toggleBayDoor() {
+        const next = !garage.isBayDoorOpen();
+        garage.setBayDoorOpen(next);
+        bayDoorListeners.forEach((fn) => fn(next));
+        ensureAudio();
+        return next;
+      },
+      subscribeBayDoor(fn) {
+        bayDoorListeners.add(fn);
+        fn(garage.isBayDoorOpen());
+        return () => bayDoorListeners.delete(fn);
       },
       soundSupported: soundSupported(),
 
@@ -442,6 +473,7 @@ export default function useGarageScene(options = {}) {
       const elapsed = clock.elapsedTime;
 
       aerodrome.update(dt, elapsed);
+      garage.updateBayDoor(dt);
       lighting.update(dt, elapsed);
 
       if (car) {
@@ -461,8 +493,17 @@ export default function useGarageScene(options = {}) {
         }
 
         const driving = cameraRig.isDriving && reveal.done;
-        if (driving && cameraRig.mode === 'driveIdle' && input.active) cameraRig.startChase();
-        const keys = driving ? input.state : NO_INPUT;
+        const uiActive = uiDrive.forward || uiDrive.back || uiDrive.left || uiDrive.right;
+        if (driving && cameraRig.mode === 'driveIdle' && (input.active || uiActive)) cameraRig.startChase();
+        const keys = driving
+          ? {
+              forward: input.state.forward || uiDrive.forward,
+              back: input.state.back || uiDrive.back,
+              left: input.state.left || uiDrive.left,
+              right: input.state.right || uiDrive.right,
+              rev: input.state.rev,
+            }
+          : NO_INPUT;
         // Rock uses last frame's engine state; the engine needs this frame's speed.
         const result = controller.update(dt, keys, reducedMotion ? null : engineState);
         if (result.impact > 0.05) cameraRig.addTrauma(0.25 + result.impact * 0.6);
@@ -508,6 +549,7 @@ export default function useGarageScene(options = {}) {
       controls.dispose();
       telemetryListeners.clear();
       electricsListeners.clear();
+      bayDoorListeners.clear();
       apiRef.current = idleApi();
       audio?.dispose();
 

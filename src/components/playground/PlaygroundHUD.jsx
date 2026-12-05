@@ -161,6 +161,8 @@ const PlaygroundHUD = ({ isLoaded, api }) => {
   const [telemetry, setTelemetry] = useState({ speedRatio: 0, rpm: 0, gear: '–' });
   const [soundOn, setSoundOn] = useState(() => api.current.getSoundEnabled());
   const [revving, setRevving] = useState(false);
+  const [bayOpen, setBayOpen] = useState(true);
+  const [drivePad, setDrivePad] = useState({ forward: false, back: false, left: false, right: false });
   const soundSupported = api.current.soundSupported;
   const [elec, setElec] = useState(null);
 
@@ -175,8 +177,22 @@ const PlaygroundHUD = ({ isLoaded, api }) => {
     return api.current.subscribeTelemetry(setTelemetry);
   }, [api, isLoaded]);
 
-  // Never leave the throttle pinned if the HUD unmounts mid-rev.
-  useEffect(() => () => api.current.setRev(false), [api]);
+  useEffect(() => {
+    if (!isLoaded) return undefined;
+    return api.current.subscribeBayDoor?.(setBayOpen);
+  }, [api, isLoaded]);
+
+  // Never leave throttle or virtual drive keys pinned if the HUD unmounts mid-input.
+  useEffect(() => () => {
+    api.current.setRev(false);
+    api.current.setDriveInput?.({ forward: false, back: false, left: false, right: false });
+  }, [api]);
+
+  const holdDrive = (key, on) => (e) => {
+    if (on) e.currentTarget.setPointerCapture?.(e.pointerId);
+    api.current.setDriveInput?.({ [key]: on });
+    setDrivePad((prev) => (prev[key] === on ? prev : { ...prev, [key]: on }));
+  };
 
   const toggleSound = () => {
     const next = !soundOn;
@@ -267,8 +283,22 @@ const PlaygroundHUD = ({ isLoaded, api }) => {
               </div>
             </div>
 
-            {/* Engine controls */}
+            {/* Engine & hangar controls */}
             <div className="flex flex-col gap-2 pointer-events-auto">
+              <button
+                type="button"
+                onClick={() => api.current.toggleBayDoor?.()}
+                aria-pressed={bayOpen}
+                aria-label={`${bayOpen ? 'Close' : 'Open'} hangar bay door (key G)`}
+                title={`${bayOpen ? 'Close' : 'Open'} hangar bay door (G)`}
+                className={`flex flex-col items-center justify-center w-11 h-11 rounded-xl border backdrop-blur-xl transition font-mono text-[8px] font-bold leading-tight tracking-wider
+                  ${bayOpen
+                    ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/30'
+                    : 'bg-amber-500/20 border-amber-400/40 text-amber-200 hover:bg-amber-500/30'}`}
+              >
+                <span>BAY</span>
+                <span className="text-[7px] opacity-80">{bayOpen ? 'OPEN' : 'SHUT'}</span>
+              </button>
               <button
                 type="button"
                 onClick={() => api.current.resetCar()}
@@ -309,6 +339,54 @@ const PlaygroundHUD = ({ isLoaded, api }) => {
                 REV
               </button>
             </div>
+
+            {/* On-screen drive pad (hold to drive/steer on touch or mouse) */}
+            <div className="grid grid-cols-3 gap-1 pointer-events-auto" role="group" aria-label="On-screen driving controls">
+              <span />
+              {[
+                { key: 'forward', glyph: '▲', label: 'Drive forward (W)' },
+              ].map(({ key, glyph, label }) => (
+                <button
+                  key={key}
+                  type="button"
+                  onPointerDown={holdDrive(key, true)}
+                  onPointerUp={holdDrive(key, false)}
+                  onPointerCancel={holdDrive(key, false)}
+                  onLostPointerCapture={holdDrive(key, false)}
+                  onContextMenu={(e) => e.preventDefault()}
+                  aria-pressed={drivePad[key]}
+                  aria-label={label}
+                  title={label}
+                  className={`w-9 h-9 rounded-lg border font-mono text-xs backdrop-blur-xl transition touch-none
+                    ${drivePad[key] ? 'bg-white text-black border-white' : 'bg-black/65 border-white/15 text-white/80 hover:text-white'}`}
+                >
+                  {glyph}
+                </button>
+              ))}
+              <span />
+              {[
+                { key: 'left', glyph: '◄', label: 'Steer left (A)' },
+                { key: 'back', glyph: '▼', label: 'Brake / reverse (S)' },
+                { key: 'right', glyph: '►', label: 'Steer right (D)' },
+              ].map(({ key, glyph, label }) => (
+                <button
+                  key={key}
+                  type="button"
+                  onPointerDown={holdDrive(key, true)}
+                  onPointerUp={holdDrive(key, false)}
+                  onPointerCancel={holdDrive(key, false)}
+                  onLostPointerCapture={holdDrive(key, false)}
+                  onContextMenu={(e) => e.preventDefault()}
+                  aria-pressed={drivePad[key]}
+                  aria-label={label}
+                  title={label}
+                  className={`w-9 h-9 rounded-lg border font-mono text-xs backdrop-blur-xl transition touch-none
+                    ${drivePad[key] ? 'bg-white text-black border-white' : 'bg-black/65 border-white/15 text-white/80 hover:text-white'}`}
+                >
+                  {glyph}
+                </button>
+              ))}
+            </div>
           </div>
 
           {/* Hint strip */}
@@ -321,7 +399,7 @@ const PlaygroundHUD = ({ isLoaded, api }) => {
             <span>·</span>
             <span>SPACE rev</span>
             <span>·</span>
-            <span>Q E indicators · H hazards · L lights · Z C doors · R hangar</span>
+            <span>Q E indicators · H hazards · L lights · Z C car doors · G bay door · R hangar</span>
             <span className="hidden md:inline">·</span>
             <span className="hidden md:inline">🖱 Drag to orbit</span>
           </div>

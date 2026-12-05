@@ -31,8 +31,8 @@ export const VIEW_PRESETS = {
   // Slightly off-vertical: OrbitControls clamps the polar angle,
   // and a perfect top-down would be snapped mid-move.
   top: { pos: [0, 9, 1.9], look: [0, 0, 0] },
-  // Establishing shot from the corner before driving.
-  drive: { pos: [-8.5, 6, -10.5], look: [0, 0.5, 2.8], world: true },
+  // Establishing shot behind the car looking straight out the hangar bay onto the runway.
+  drive: { pos: [-2.8, 3.4, -9.5], look: [0, 0.7, 10], world: true },
 };
 
 const CHASE = { radius: 9.8, phi: 1.15, lookAhead: 2.2, lookHeight: 0.5, holdAfterInput: 1.4 };
