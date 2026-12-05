@@ -372,12 +372,12 @@ export function createEngineSound(ctx, { volume = 0.6, random = Math.random } = 
     clearTimeout(suspendTimer);
     if (ctx.state === 'closed') return;
     if (wantRunning()) {
-      if (ctx.state !== 'running') ctx.resume().catch(() => {});
+      if (ctx.state !== 'running') ctx.resume().catch(() => { });
       if (!active) suspendTimer = setTimeout(syncContext, Math.max(50, awakeUntil - performance.now() + 50));
     } else {
       // Let the fade finish, then stop burning CPU.
       suspendTimer = setTimeout(() => {
-        if (!wantRunning() && ctx.state === 'running') ctx.suspend().catch(() => {});
+        if (!wantRunning() && ctx.state === 'running') ctx.suspend().catch(() => { });
       }, 400);
     }
   }
@@ -389,7 +389,7 @@ export function createEngineSound(ctx, { volume = 0.6, random = Math.random } = 
 
     /** Call from a user gesture at least once so the browser allows audio. */
     unlock() {
-      if (ctx.state !== 'running' && ctx.state !== 'closed') ctx.resume().catch(() => {});
+      if (ctx.state !== 'running' && ctx.state !== 'closed') ctx.resume().catch(() => { });
     },
 
     /** One-shot: tick | tock | switch | unlatch | thunk */
@@ -500,7 +500,7 @@ export function createEngineSound(ctx, { volume = 0.6, random = Math.random } = 
         }
       });
       nodes.forEach((n) => n.disconnect());
-      if (ctx.state !== 'closed') ctx.close().catch(() => {});
+      if (ctx.state !== 'closed') ctx.close().catch(() => { });
     },
   };
 }
