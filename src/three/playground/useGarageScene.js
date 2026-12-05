@@ -234,7 +234,7 @@ export default function useGarageScene(options = {}) {
     }
     const telemetryListeners = new Set();
     let lastTelemetryEmit = 0;
-    const lastTelemetry = { speedRatio: -1, rpm: -1, gear: '' };
+    const lastTelemetry = { speedRatio: -1, rpm: -1, gear: '', jetState: '' };
 
     // ── API for the UI ────────────────────────────────────────
     Object.assign(apiRef.current, {
@@ -432,18 +432,19 @@ export default function useGarageScene(options = {}) {
       }
     }
 
-    function emitTelemetry(speedRatio, rpm, gear, elapsed) {
+    function emitTelemetry(speedRatio, rpm, gear, jetState, elapsed) {
       if (telemetryListeners.size === 0) return;
       const last = lastTelemetry;
       const changed =
         Math.abs(speedRatio - last.speedRatio) > 0.002 ||
         Math.abs(rpm - last.rpm) > 20 ||
         gear !== last.gear ||
+        jetState !== last.jetState ||
         (speedRatio === 0 && last.speedRatio !== 0);
       if (!changed || elapsed - lastTelemetryEmit < TELEMETRY_INTERVAL) return;
       lastTelemetryEmit = elapsed;
-      Object.assign(last, { speedRatio, rpm, gear });
-      const t = { speedRatio, rpm, gear };
+      Object.assign(last, { speedRatio, rpm, gear, jetState });
+      const t = { speedRatio, rpm, gear, jetState };
       telemetryListeners.forEach((fn) => fn(t));
     }
 
@@ -470,7 +471,7 @@ export default function useGarageScene(options = {}) {
       cameraRig.setJetEffect({
         lagging: engineState.jetLagging,
         surging: engineState.jetSurging,
-        strength: engineState.gearNum === 6 ? 1 : 0.82,
+        strength: engineState.gearNum === 6 ? 1 : 0.95,
       });
       exhaust.update(dt, engineState);
 
@@ -554,7 +555,8 @@ export default function useGarageScene(options = {}) {
           gear: engineState.gear,
         });
         if (elec.moving) renderer.shadowMap.needsUpdate = true;
-        emitTelemetry(result.speedRatio, engineState.rpm, engineState.gear, elapsed);
+        const jetState = engineState.jetSurging ? 'surge' : engineState.jetLagging ? 'lag' : '';
+        emitTelemetry(result.speedRatio, engineState.rpm, engineState.gear, jetState, elapsed);
       }
 
       cameraRig.update(dt, car);

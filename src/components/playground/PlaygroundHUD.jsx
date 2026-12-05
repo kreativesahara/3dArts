@@ -159,7 +159,7 @@ const SoundIcon = ({ on }) => (
    tachometer reads the same engine the sound is made from, so the
    needle drops on every gear change exactly when you hear it. */
 const PlaygroundHUD = ({ isLoaded, api }) => {
-  const [telemetry, setTelemetry] = useState({ speedRatio: 0, rpm: 0, gear: '–' });
+  const [telemetry, setTelemetry] = useState({ speedRatio: 0, rpm: 0, gear: '–', jetState: '' });
   const [soundOn, setSoundOn] = useState(() => api.current.getSoundEnabled());
   const [revving, setRevving] = useState(false);
   const [bayOpen, setBayOpen] = useState(true);
@@ -206,7 +206,7 @@ const PlaygroundHUD = ({ isLoaded, api }) => {
     setRevving(on);
   };
 
-  const { speedRatio, rpm, gear } = telemetry;
+  const { speedRatio, rpm, gear, jetState } = telemetry;
   const displayMph = Math.round(speedRatio * ENGINE.maxMph);
   const rpmRatio = Math.min(1, rpm / LIMITER);
   const speedNeedle = -135 + speedRatio * 270;
@@ -256,12 +256,18 @@ const PlaygroundHUD = ({ isLoaded, api }) => {
                 <div className="w-px self-stretch bg-white/10 flex-shrink-0" />
 
                 {/* Digital readout + gear */}
-                <div className="flex flex-col items-center justify-center w-14">
+                <div className="flex flex-col items-center justify-center w-16">
                   <span
-                    className="font-mono text-[11px] font-bold leading-none px-1.5 py-0.5 rounded border border-white/15 text-accent-secondary mb-1.5"
+                    className={`font-mono text-[10px] font-bold leading-none whitespace-nowrap px-1.5 py-0.5 rounded border mb-1.5 transition-colors
+                      ${jetState === 'surge'
+                        ? 'border-cyan-400/70 bg-cyan-500/25 text-cyan-200 shadow-[0_0_12px_rgba(34,211,238,0.55)]'
+                        : jetState === 'lag'
+                          ? 'border-amber-400/60 bg-amber-500/20 text-amber-200 animate-pulse'
+                          : 'border-white/15 text-accent-secondary'}`}
                     aria-label={`Gear ${gear}`}
                   >
                     {gear}
+                    {jetState === 'lag' ? ' · LAG' : jetState === 'surge' ? ' · JET' : ''}
                   </span>
                   <span className="font-mono text-4xl font-bold text-white leading-none tabular-nums">
                     {displayMph}

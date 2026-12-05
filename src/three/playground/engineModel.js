@@ -43,8 +43,8 @@ export const ENGINE = {
   downshiftMin: 1950, // coasting downshift rpm
   downshiftMax: 4450, // full-throttle kickdown rpm
   shiftCut: 0.18,     // s of torque cut on D1..D4 upshifts
-  highShiftCut: { 5: 0.42, 6: 0.56, 7: 0.65 }, // heavy shift pause into 5, 6, 7
-  highShiftLag: { 5: 1.25, 6: 1.55, 7: 1.65 }, // pronounced jet-lag spool & recovery (s)
+  highShiftCut: { 5: 0.52, 6: 0.58, 7: 0.65 }, // heavy shift pause into 5, 6, 7
+  highShiftLag: { 5: 1.45, 6: 1.6, 7: 1.65 }, // pronounced jet-lag spool & recovery (s)
   jetGears: [5, 6],   // gears that trigger the turbo/jet lag -> afterburner surge effect
   shiftCooldown: 0.48,// s minimum after an upshift (prevents hunting)
   downshiftCooldown: 0.16, // PDK rapid sequential downshifts under braking
@@ -198,7 +198,7 @@ export function createEngineModel({ random = Math.random } = {}) {
             st.shiftCooldown = Math.max(ENGINE.shiftCooldown, cutDur + 0.45);
             events.push({ type: 'shift', dir: 1 });
             if (isJet) {
-              events.push({ type: 'jetLag', gear: st.gear, strength: st.gear === 6 ? 1 : 0.8 });
+              events.push({ type: 'jetLag', gear: st.gear, strength: st.gear === 6 ? 1 : 0.95 });
             }
             if (st.pedal > 0.6) pop(0.55 + random() * 0.35);
           }
@@ -231,8 +231,8 @@ export function createEngineModel({ random = Math.random } = {}) {
         const progress = 1 - st.shiftLagTimer / st.shiftLagTotal;
         if (progress >= 0.56 && st.pedal > 0.5) {
           st.jetKickPending = false;
-          st.jetSurgeTimer = 0.72;
-          const strength = st.jetGear === 6 ? 1 : 0.82;
+          st.jetSurgeTimer = 0.85;
+          const strength = st.jetGear === 6 ? 1 : 0.95;
           events.push({ type: 'jetKick', gear: st.jetGear, strength });
           pop(strength);
         }
@@ -320,7 +320,7 @@ export function createEngineModel({ random = Math.random } = {}) {
         ? 0.14 + 0.86 * (p ** 2.15)
         : 0.18 + 0.82 * (p * p * 0.55 + p * 0.45);
     }
-    const surgeMult = st.jetSurgeTimer > 0 ? 1 + 0.28 * (st.jetSurgeTimer / 0.72) : 1;
+    const surgeMult = st.jetSurgeTimer > 0 ? 1 + 0.34 * (st.jetSurgeTimer / 0.85) : 1;
     return ratio * curve * lagMult * surgeMult;
   }
 
