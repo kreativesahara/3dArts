@@ -26,6 +26,7 @@ import { clamp, damp } from './math';
 
    Events (cleared every update) drive one-shot sounds and FX:
      { type: 'catch' } | { type: 'shift', dir: ±1 }
+     { type: 'jetLag', gear: 5|6, strength } | { type: 'jetKick', gear: 5|6, strength }
      { type: 'limiter' } | { type: 'pop', strength: 0..1 }
    ───────────────────────────────────────────────────────────── */
 
@@ -42,8 +43,9 @@ export const ENGINE = {
   downshiftMin: 1950, // coasting downshift rpm
   downshiftMax: 4450, // full-throttle kickdown rpm
   shiftCut: 0.18,     // s of torque cut on D1..D4 upshifts
-  highShiftCut: { 5: 0.38, 6: 0.52, 7: 0.65 }, // heavy shift pause into 5, 6, 7
-  highShiftLag: { 5: 1.05, 6: 1.35, 7: 1.65 }, // pronounced post-shift spool/recovery lag (s)
+  highShiftCut: { 5: 0.42, 6: 0.56, 7: 0.65 }, // heavy shift pause into 5, 6, 7
+  highShiftLag: { 5: 1.25, 6: 1.55, 7: 1.65 }, // pronounced jet-lag spool & recovery (s)
+  jetGears: [5, 6],   // gears that trigger the turbo/jet lag -> afterburner surge effect
   shiftCooldown: 0.48,// s minimum after an upshift (prevents hunting)
   downshiftCooldown: 0.16, // PDK rapid sequential downshifts under braking
   blipTime: 0.12,     // s of rev-match throttle flare on downshift
@@ -66,6 +68,9 @@ export function createEngineModel({ random = Math.random } = {}) {
     shiftTimer: 0,
     shiftLagTimer: 0,
     shiftLagTotal: 0,
+    jetKickPending: false,
+    jetSurgeTimer: 0,
+    jetGear: 0,
     shiftCooldown: 0,
     blipTimer: 0,
     cutTimer: 0,
@@ -183,11 +188,18 @@ export function createEngineModel({ random = Math.random } = {}) {
             st.gear += 1;
             const cutDur = ENGINE.highShiftCut[st.gear] ?? ENGINE.shiftCut;
             const lagDur = ENGINE.highShiftLag[st.gear] ?? 0;
+            const isJet = ENGINE.jetGears.includes(st.gear);
             st.shiftTimer = cutDur;
             st.shiftLagTimer = lagDur;
             st.shiftLagTotal = lagDur;
+            st.jetKickPending = isJet;
+            st.jetGear = isJet ? st.gear : 0;
+            st.jetSurgeTimer = 0;
             st.shiftCooldown = Math.max(ENGINE.shiftCooldown, cutDur + 0.45);
             events.push({ type: 'shift', dir: 1 });
+            if (isJet) {
+              events.push({ type: 'jetLag', gear: st.gear, strength: st.gear === 6 ? 1 : 0.8 });
+            }
             if (st.pedal > 0.6) pop(0.55 + random() * 0.35);
           }
           } else if (st.gear > 1 && curRpm < downshiftRpm) {
@@ -207,12 +219,26 @@ export function createEngineModel({ random = Math.random } = {}) {
       st.shiftTimer = 0; // engaging from/to neutral isn't a power-cut shift
       st.shiftLagTimer = 0;
       st.shiftLagTotal = 0;
+      st.jetKickPending = false;
+      st.jetGear = 0;
+      st.jetSurgeTimer = 0;
       st.shiftCooldown = 0.2;
     }
     st.shiftTimer = Math.max(0, st.shiftTimer - dt);
     if (st.shiftTimer <= 0 && st.shiftLagTimer > 0) {
       st.shiftLagTimer = Math.max(0, st.shiftLagTimer - dt);
+      if (st.jetKickPending && st.shiftLagTotal > 0) {
+        const progress = 1 - st.shiftLagTimer / st.shiftLagTotal;
+        if (progress >= 0.56 && st.pedal > 0.5) {
+          st.jetKickPending = false;
+          st.jetSurgeTimer = 0.72;
+          const strength = st.jetGear === 6 ? 1 : 0.82;
+          events.push({ type: 'jetKick', gear: st.jetGear, strength });
+          pop(strength);
+        }
+      }
     }
+    st.jetSurgeTimer = Math.max(0, st.jetSurgeTimer - dt);
     st.cutTimer = Math.max(0, st.cutTimer - dt);
 
     // ── RPM ───────────────────────────────────────────────────
@@ -289,12 +315,23 @@ export function createEngineModel({ random = Math.random } = {}) {
     let lagMult = 1;
     if (st.shiftLagTimer > 0 && st.shiftLagTotal > 0) {
       const p = clamp(1 - st.shiftLagTimer / st.shiftLagTotal, 0, 1);
-      lagMult = 0.18 + 0.82 * (p * p * 0.55 + p * 0.45);
+      // Deep hesitation at start of lag, then fast exponential jet-spool ramp
+      lagMult = ENGINE.jetGears.includes(st.gear)
+        ? 0.14 + 0.86 * (p ** 2.15)
+        : 0.18 + 0.82 * (p * p * 0.55 + p * 0.45);
     }
-    return ratio * curve * lagMult;
+    const surgeMult = st.jetSurgeTimer > 0 ? 1 + 0.28 * (st.jetSurgeTimer / 0.72) : 1;
+    return ratio * curve * lagMult * surgeMult;
   }
 
   function snapshot() {
+    const jetLagging =
+      ENGINE.jetGears.includes(st.gear) &&
+      (st.shiftTimer > 0 || (st.shiftLagTimer > 0 && st.jetKickPending));
+    const jetSpool =
+      ENGINE.jetGears.includes(st.gear) && st.shiftLagTotal > 0 && st.shiftLagTimer > 0
+        ? clamp(1 - st.shiftLagTimer / st.shiftLagTotal, 0, 1)
+        : 0;
     return {
       phase: st.phase,
       rpm: st.rpm,
@@ -302,6 +339,9 @@ export function createEngineModel({ random = Math.random } = {}) {
       gear: gearLabel(),
       gearNum: st.gear,
       shifting: st.shiftTimer > 0,
+      jetLagging,
+      jetSpool,
+      jetSurging: st.jetSurgeTimer > 0,
       driveFactor: driveFactor(),
       load: st.load,
       rock: st.rock,

@@ -204,8 +204,70 @@ export function createEngineSound(ctx, { volume = 0.6, random = Math.random } = 
   const tireGain = gain(0);
   tireSrc.connect(tireBp).connect(tireGain).connect(distance);
 
+  // Jet turbine spool whistle (only active during gear 5 / 6 jet-lag ramp)
+  const jetOsc = osc('sine', 950);
+  const jetGain = gain(0);
+  jetOsc.connect(jetGain).connect(distance);
+
   sources.forEach((s) => s.start());
   let lastCrashAt = -1;
+
+  function playJetLag(strength = 0.85) {
+    if (muted || ctx.state === 'closed') return;
+    const t = ctx.currentTime + 0.002;
+    const s = clamp(strength, 0.3, 1);
+    // Blowoff / intake pressure drop whoosh when shifting into 5/6
+    const src = ctx.createBufferSource();
+    src.buffer = noise;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(2100, t);
+    bp.frequency.exponentialRampToValueAtTime(520, t + 0.42);
+    bp.Q.value = 1.6;
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0, t);
+    env.gain.linearRampToValueAtTime(0.32 * s, t + 0.015);
+    env.gain.exponentialRampToValueAtTime(0.0005, t + 0.48);
+    src.connect(bp).connect(env).connect(distance);
+    src.start(t, random(), 0.55);
+    src.onended = () => [src, bp, env].forEach((n) => n.disconnect());
+  }
+
+  function playJetSurge(strength = 0.9) {
+    if (muted || ctx.state === 'closed') return;
+    const t = ctx.currentTime + 0.002;
+    const s = clamp(strength, 0.3, 1);
+
+    // Afterburner ignition sub punch
+    const punch = ctx.createOscillator();
+    punch.type = 'sine';
+    punch.frequency.setValueAtTime(72, t);
+    punch.frequency.exponentialRampToValueAtTime(28, t + 0.35);
+    const pEnv = ctx.createGain();
+    pEnv.gain.setValueAtTime(0, t);
+    pEnv.gain.linearRampToValueAtTime(0.65 * s, t + 0.01);
+    pEnv.gain.exponentialRampToValueAtTime(0.0005, t + 0.42);
+    punch.connect(pEnv).connect(distance);
+    punch.start(t);
+    punch.stop(t + 0.46);
+
+    // Wide turbine/afterburner air roar sweeping upward
+    const src = ctx.createBufferSource();
+    src.buffer = noise;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(360, t);
+    bp.frequency.exponentialRampToValueAtTime(1650, t + 0.38);
+    bp.Q.value = 0.85;
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0, t);
+    env.gain.linearRampToValueAtTime(0.5 * s, t + 0.025);
+    env.gain.exponentialRampToValueAtTime(0.0005, t + 0.58);
+    src.connect(bp).connect(env).connect(distance);
+    src.start(t, random(), 0.65);
+
+    punch.onended = () => [punch, pEnv, src, bp, env].forEach((n) => n.disconnect());
+  }
 
   function playCollision(strength = 0.5, surface = 'guardrail') {
     if (muted || ctx.state === 'closed') return;
@@ -493,6 +555,12 @@ export function createEngineSound(ctx, { volume = 0.6, random = Math.random } = 
       set(tireBp.frequency, 1150 + clamp(sp, 0, 1) * 750, 0.04);
       set(tireGain.gain, sl > 0.12 ? (sl - 0.12) * 0.2 : 0, 0.04);
 
+      // Jet turbine spool whistle during gear 5 / 6 lag & surge.
+      const spool = s.jetSpool || 0;
+      const jetActive = spool > 0.02 || s.jetSurging;
+      set(jetOsc.frequency, 880 + spool * 1650 + (s.jetSurging ? 450 : 0), 0.04);
+      set(jetGain.gain, jetActive ? (0.015 + spool * 0.032) * (0.4 + 0.6 * L) : 0, 0.05);
+
       // Space: quieter with distance, panned to where the car is on screen.
       set(distance.gain, clamp(1 / (1 + Math.max(0, dist - 7) * 0.07), 0.4, 1), 0.08);
       if (panner) set(panner.pan, clamp(pan, -0.75, 0.75), 0.08);
@@ -500,6 +568,8 @@ export function createEngineSound(ctx, { volume = 0.6, random = Math.random } = 
       for (const e of s.events) {
         if (e.type === 'pop') playPop(e.strength);
         else if (e.type === 'catch') playPop(0.45);
+        else if (e.type === 'jetLag') playJetLag(e.strength);
+        else if (e.type === 'jetKick') playJetSurge(e.strength);
       }
     },
 

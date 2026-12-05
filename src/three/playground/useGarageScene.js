@@ -462,7 +462,16 @@ export default function useGarageScene(options = {}) {
         if (e.type === 'pop') exhaust.pop(e.strength);
         else if (e.type === 'catch') exhaust.startPuff();
         else if (e.type === 'limiter') cameraRig.addTrauma(0.12);
+        else if (e.type === 'jetKick') {
+          exhaust.jetBurst(e.strength);
+          cameraRig.addTrauma(0.22 * e.strength);
+        }
       }
+      cameraRig.setJetEffect({
+        lagging: engineState.jetLagging,
+        surging: engineState.jetSurging,
+        strength: engineState.gearNum === 6 ? 1 : 0.82,
+      });
       exhaust.update(dt, engineState);
 
       if (audio) {

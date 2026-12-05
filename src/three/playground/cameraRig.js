@@ -46,6 +46,10 @@ export function createCameraRig({ camera, controls, bounds, worldBounds = null, 
   let turntableOmega = 0;
   let trauma = 0; // screen-shake energy, 0..1
   let baseMaxDistance = controls.maxDistance;
+  let fovOffset = 0;
+  let fovTarget = 0;
+  let radiusOffset = 0;
+  let radiusTarget = 0;
 
   const tween = {
     active: false,
@@ -231,6 +235,25 @@ export function createCameraRig({ camera, controls, bounds, worldBounds = null, 
       if (!reducedMotion) trauma = Math.min(1, trauma + amount);
     },
 
+    /** Chase camera elastic lag & G-force FOV punch for gear 5/6 jet shifts. */
+    setJetEffect({ lagging = false, surging = false, strength = 0.85 } = {}) {
+      if (reducedMotion || mode !== 'chase') {
+        fovTarget = 0;
+        radiusTarget = 0;
+        return;
+      }
+      if (surging) {
+        fovTarget = 6.2 * strength;
+        radiusTarget = 1.25 * strength;
+      } else if (lagging) {
+        fovTarget = -2.4 * strength;
+        radiusTarget = -0.65 * strength;
+      } else {
+        fovTarget = 0;
+        radiusTarget = 0;
+      }
+    },
+
     update(dt, car) {
       now += dt;
 
@@ -264,12 +287,21 @@ export function createCameraRig({ camera, controls, bounds, worldBounds = null, 
           sph.setFromVector3(offset);
           sph.theta = dampAngle(sph.theta, yaw, 2.2, dt); // behind the car ≡ azimuth = yaw
           sph.phi = damp(sph.phi, CHASE.phi, 1.5, dt);
-          sph.radius = damp(sph.radius, CHASE.radius, 1.2, dt);
+          radiusOffset = damp(radiusOffset, radiusTarget, radiusTarget < 0 ? 5.5 : 4.2, dt);
+          sph.radius = damp(sph.radius, CHASE.radius + radiusOffset, 2.4, dt);
           offset.setFromSpherical(sph);
         }
         camera.position.copy(controls.target).add(offset);
       }
       // mode === 'free': OrbitControls owns the camera.
+
+      const baseFov = camera.userData.baseFov || 50;
+      const desiredFov = mode === 'chase' ? fovTarget : 0;
+      fovOffset = damp(fovOffset, desiredFov, desiredFov > fovOffset ? 7.5 : 3.2, dt);
+      if (Math.abs(camera.fov - (baseFov + fovOffset)) > 0.02) {
+        camera.fov = baseFov + fovOffset;
+        camera.updateProjectionMatrix();
+      }
 
       controls.update();
       clampToRoom(camera.position, car);

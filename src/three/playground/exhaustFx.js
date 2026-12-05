@@ -49,6 +49,7 @@ function radialTexture(stops, { noise = 0 } = {}) {
 
 const HOT = new THREE.Color(4.5, 2.2, 0.9);  // orange core, bloom-bright
 const BLUE = new THREE.Color(1.2, 1.8, 5.0); // lean blue flash
+const JET = new THREE.Color(1.8, 3.8, 7.5);  // intense afterburner blue-white cone
 
 // ── Smoke tuning ────────────────────────────────────────────────
 const SMOKE = {
@@ -227,6 +228,16 @@ export function createExhaustFx(car, { scene, renderer, camera, maxParticles = 1
       puff(22, 0.9, 1.5);
     },
 
+    /** Gear 5 / 6 jet afterburner surge burst out of twin tailpipes. */
+    jetBurst(strength = 0.9) {
+      for (const f of flames) {
+        f.energy = Math.min(2.0, Math.max(f.energy, 1.2 + strength * 0.7));
+        f.material.color.copy(JET);
+        f.material.rotation = random() * Math.PI * 2;
+      }
+      puff(12, 1.0, 1.65);
+    },
+
     /**
      * @param dt
      * @param engine  engine snapshot ({ phase, load, rpmNorm }) or null when off
@@ -288,17 +299,23 @@ export function createExhaustFx(car, { scene, renderer, camera, maxParticles = 1
       }
 
       // ── Flames ──
+      if (engine?.jetSurging) {
+        for (const f of flames) {
+          f.energy = Math.max(f.energy, 0.72 + random() * 0.35);
+          f.material.color.copy(JET);
+        }
+      }
       for (const f of flames) {
         if (f.energy <= 0.005) {
           f.sprite.visible = false;
           f.energy = 0;
           continue;
         }
-        f.energy = damp(f.energy, 0, 22, dt);
+        f.energy = damp(f.energy, 0, engine?.jetSurging ? 9 : 22, dt);
         const e = f.energy;
         f.sprite.visible = true;
         f.material.opacity = Math.min(1, e);
-        const s = 0.18 + e * 0.45;
+        const s = 0.18 + e * 0.48;
         f.sprite.scale.set(s, s * (0.8 + random() * 0.4), 1);
       }
     },
