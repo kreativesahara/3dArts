@@ -1,11 +1,10 @@
 import { clamp, damp } from './math';
 
 /* ─────────────────────────────────────────────────────────────
-   Engine simulation: a 4.0 flat-six with a 5-speed sequential
-   box, tuned for feel rather than dyno accuracy. No audio or
-   three.js here; the sound synth, the exhaust FX, the body rock
-   and the tachometer all read the same state, so what you hear,
-   see and read on the HUD always agree.
+   Engine simulation: a 4.0 flat-six paired with a 7-speed PDK
+   automatic transmission. No audio or three.js here; the sound
+   synth, exhaust FX, chassis pitch/rock, acceleration torque
+   curve and tachometer all read the same state.
 
    Inputs per frame (all optional booleans except speed):
      speed     signed speed ratio, −1..1 (from the car controller)
@@ -13,14 +12,16 @@ import { clamp, damp } from './math';
      brake     S / ↓ held (reverse throttle once stopped)
      rev       Space / Rev button: blip the throttle
 
-   Behaviour
+   Automatic shift logic
      cranking  starter turns the engine over, then it catches with
                a flare and settles to a slightly hunting idle
      neutral   stationary: free-revs with flywheel inertia and
                bounces off the limiter
-     in gear   rpm follows road speed through the gear ratios,
-               with clutch slip off the line, a torque cut on
-               upshifts and rev-matched downshifts
+     drive     7-speed automatic (D1..D7) with load-sensitive shift
+               points: shifts early when cruising or lifting off,
+               holds to redline under full throttle, kickdowns on
+               hard throttle, and prevents gear hunting via cooldown
+               and hysteresis
      overrun   lifting off at high rpm makes the exhaust crackle
 
    Events (cleared every update) drive one-shot sounds and FX:
@@ -32,14 +33,20 @@ export const ENGINE = {
   idle: 900,
   limiter: 8000,
   redline: 7500,      // where the tach turns red
-  gearsMph: [52, 88, 124, 160, 196], // road speed at the limiter, per gear
-  reverseMph: 90,
+  gearsMph: [38, 64, 92, 122, 152, 180, 208], // 7-speed PDK road speed at limiter
+  gearTorque: [1.0, 0.78, 0.62, 0.50, 0.42, 0.36, 0.32], // wheel torque multiplier
+  reverseMph: 55,
   maxMph: 188,        // HUD speed at controller top speed
-  upshift: 7600,
-  downshift: 3300,
-  shiftCut: 0.13,     // s of torque cut on an upshift
+  upshiftMin: 3500,   // light-throttle / coast upshift rpm
+  upshiftMax: 7400,   // full-throttle upshift rpm
+  downshiftMin: 1850, // coasting downshift rpm
+  downshiftMax: 4300, // full-throttle kickdown rpm
+  shiftCut: 0.14,     // s of torque cut on an upshift
+  shiftCooldown: 0.36,// s minimum after an upshift (prevents hunting)
+  downshiftCooldown: 0.14, // PDK rapid sequential downshifts under braking
+  blipTime: 0.12,     // s of rev-match throttle flare on downshift
   limiterCut: 0.07,   // s of fuel cut per limiter bounce
-  crankTime: 0.75,
+  crankTime: 0.45,
   freeRevRise: 13000, // rpm/s at full pedal, no load
   freeRevFall: 4200,  // rpm/s of flywheel decay near the limiter
 };
@@ -55,6 +62,8 @@ export function createEngineModel({ random = Math.random } = {}) {
     pedal: 0,       // smoothed driver pedal 0..1
     load: 0,        // effective load after cuts 0..1 (what the sound uses)
     shiftTimer: 0,
+    shiftCooldown: 0,
+    blipTimer: 0,
     cutTimer: 0,
     phaseTime: 0,
     rawPedal: 0,
@@ -145,9 +154,12 @@ export function createEngineModel({ random = Math.random } = {}) {
     st.rawPedal = rawPedal;
     st.pedal = damp(st.pedal, rawPedal, rawPedal > st.pedal ? 18 : 10, dt);
 
-    // ── Gear selection ────────────────────────────────────────
+    // ── Automatic gear selection (7-speed PDK) ────────────────
     const stationary = mph < 1.2;
     const prevGear = st.gear;
+    st.shiftCooldown = Math.max(0, st.shiftCooldown - dt);
+    st.blipTimer = Math.max(0, st.blipTimer - dt);
+
     if (stationary && !forwardDrive && !reverseDrive) {
       st.gear = N;
     } else if (movingBack || (stationary && reverseDrive)) {
@@ -155,20 +167,37 @@ export function createEngineModel({ random = Math.random } = {}) {
     } else {
       if (st.gear <= 0) st.gear = 1;
       const top = ENGINE.gearsMph.length;
-      if (st.gear < top && rpmInGear(mph, st.gear) > ENGINE.upshift && st.shiftTimer <= 0) {
-        st.gear += 1;
-        st.shiftTimer = ENGINE.shiftCut;
-        events.push({ type: 'shift', dir: 1 });
-        // Ignition cut on a loaded upshift: the "brap" pop.
-        if (st.pedal > 0.6) pop(0.55 + random() * 0.35);
-      } else if (st.gear > 1 && rpmInGear(mph, st.gear) < ENGINE.downshift) {
-        st.gear -= 1;
-        events.push({ type: 'shift', dir: -1 });
-        if (st.pedal < 0.3 && random() < 0.6) pop(0.2 + random() * 0.3); // rev-match blip
+      const curRpm = rpmInGear(mph, st.gear);
+      const upshiftRpm = ENGINE.upshiftMin + (ENGINE.upshiftMax - ENGINE.upshiftMin) * st.pedal;
+      const downshiftRpm = ENGINE.downshiftMin + (ENGINE.downshiftMax - ENGINE.downshiftMin) * st.pedal;
+
+      if (st.shiftCooldown <= 0 && st.shiftTimer <= 0) {
+        if (st.gear < top && curRpm > upshiftRpm) {
+          const nextRpm = rpmInGear(mph, st.gear + 1);
+          // Only upshift if the next gear won't immediately lug or trigger a downshift.
+          if (nextRpm >= Math.max(ENGINE.idle + 350, downshiftRpm + 450)) {
+            st.gear += 1;
+            st.shiftTimer = ENGINE.shiftCut;
+            st.shiftCooldown = ENGINE.shiftCooldown;
+            events.push({ type: 'shift', dir: 1 });
+            if (st.pedal > 0.6) pop(0.55 + random() * 0.35);
+          }
+          } else if (st.gear > 1 && curRpm < downshiftRpm) {
+          const prevLowerRpm = rpmInGear(mph, st.gear - 1);
+          // Kickdown / downshift only when lower gear has safe headroom below redline.
+          if (prevLowerRpm < ENGINE.redline - 350) {
+            st.gear -= 1;
+            st.shiftCooldown = ENGINE.downshiftCooldown;
+            st.blipTimer = ENGINE.blipTime;
+            events.push({ type: 'shift', dir: -1 });
+            if (st.pedal < 0.35 || st.pedal > 0.7) pop(0.25 + random() * 0.3);
+          }
+        }
       }
     }
     if (prevGear !== st.gear && (prevGear === N || st.gear === N || st.gear === R || prevGear === R)) {
       st.shiftTimer = 0; // engaging from/to neutral isn't a power-cut shift
+      st.shiftCooldown = 0.2;
     }
     st.shiftTimer = Math.max(0, st.shiftTimer - dt);
     st.cutTimer = Math.max(0, st.cutTimer - dt);
@@ -198,8 +227,9 @@ export function createEngineModel({ random = Math.random } = {}) {
       const launchRpm = ENGINE.idle + 2600 * st.pedal;
       const slip = clamp(1 - mph / 30, 0, 1) * Math.max(0, launchRpm - gearRpm);
       let target = Math.max(gearRpm + slip, ENGINE.idle);
+      if (st.blipTimer > 0) target = Math.min(ENGINE.redline, target + 700 * (st.blipTimer / ENGINE.blipTime));
       if (st.shiftTimer > 0) target = gearRpm; // the drop into the next gear
-      st.rpm = cut ? damp(st.rpm, Math.max(target, ENGINE.idle), 26, dt) : damp(st.rpm, target, 14, dt);
+      st.rpm = cut ? damp(st.rpm, Math.max(target, ENGINE.idle), 24, dt) : damp(st.rpm, target, 14, dt);
     }
 
     // Rev limiter: hard fuel cut, rpm sags, fuel back on.
@@ -232,7 +262,17 @@ export function createEngineModel({ random = Math.random } = {}) {
     if (st.phase === 'off' || st.phase === 'stopping') return '–';
     if (st.gear === N) return 'N';
     if (st.gear === R) return 'R';
-    return String(st.gear);
+    return `D${st.gear}`;
+  }
+
+  function driveFactor() {
+    if (st.phase === 'cranking') return 0; // crank starter briefly before engaging launch clutch
+    if (st.phase !== 'running' || st.gear <= 0) return st.gear === R ? 0.75 : 0.4;
+    if (st.shiftTimer > 0) return 0.14; // brief dual-clutch torque cut between gears
+    const ratio = ENGINE.gearTorque[st.gear - 1] ?? 0.32;
+    const band = clamp((st.rpm - ENGINE.idle) / (ENGINE.redline - ENGINE.idle), 0, 1);
+    const curve = 0.62 + 0.38 * Math.sin(band * Math.PI * 0.85);
+    return ratio * curve;
   }
 
   function snapshot() {
@@ -241,6 +281,9 @@ export function createEngineModel({ random = Math.random } = {}) {
       rpm: st.rpm,
       rpmNorm: clamp(st.rpm / ENGINE.limiter, 0, 1),
       gear: gearLabel(),
+      gearNum: st.gear,
+      shifting: st.shiftTimer > 0,
+      driveFactor: driveFactor(),
       load: st.load,
       rock: st.rock,
       cranking: st.phase === 'cranking',

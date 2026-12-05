@@ -505,7 +505,7 @@ export default function useGarageScene(options = {}) {
             }
           : NO_INPUT;
         // Rock uses last frame's engine state; the engine needs this frame's speed.
-        const result = controller.update(dt, keys, reducedMotion ? null : engineState);
+        const result = controller.update(dt, keys, engineState, { rock: !reducedMotion });
         if (result.impact > 0.05) cameraRig.addTrauma(0.25 + result.impact * 0.6);
         if (result.moving) {
           lights.followTarget(car.rig.position);

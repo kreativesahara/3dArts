@@ -109,10 +109,11 @@ export function createKeyboardInput({ captureSpace = () => false, onAction } = {
 const CONFIG = {
   maxSpeed: 26,      // units/s  (≈ 188 mph on the HUD)
   maxReverse: 6.5,
-  accel: 13,         // units/s²
+  accel: 11.5,       // peak wheel acceleration in D1 (units/s²)
   reverseAccel: 7,
-  brake: 36,
-  drag: 4.0,         // coasting deceleration
+  brake: 34,
+  drag: 0.42,        // rolling resistance when coasting
+  aeroDrag: 0.0028,  // aerodynamic drag coefficient (v²)
   maxSteer: 0.6,     // rad of wheel lock at standstill
   highSpeedSteer: 0.65, // fraction of lock removed at top speed
   pitchGain: 0.0014, // rad per unit/s²
@@ -259,13 +260,21 @@ export function createCarController(car, { bounds, obstacles = [], road = null }
   }
 
   /** engine.rock: −1..1 rpm acceleration while free-revving. */
-  function update(dt, input, engine = null) {
+  function update(dt, input, engine = null, { rock = true } = {}) {
     // ── Throttle / brake / drag ───────────────────────────────
     const throttle = (input.forward ? 1 : 0) - (input.back ? 1 : 0);
-    if (throttle > 0) st.speed += (st.speed < 0 ? CONFIG.brake : CONFIG.accel) * dt;
-    else if (throttle < 0) st.speed -= (st.speed > 0 ? CONFIG.brake : CONFIG.reverseAccel) * dt;
-    else {
-      const d = CONFIG.drag * dt;
+    const aero = CONFIG.aeroDrag * st.speed * Math.abs(st.speed);
+    if (throttle > 0) {
+      if (st.speed < 0) {
+        st.speed += CONFIG.brake * dt;
+      } else {
+        const gearAccel = CONFIG.accel * (engine?.driveFactor ?? 1);
+        st.speed += (gearAccel - aero) * dt;
+      }
+    } else if (throttle < 0) {
+      st.speed -= (st.speed > 0 ? CONFIG.brake : CONFIG.reverseAccel) * dt;
+    } else {
+      const d = (CONFIG.drag + Math.abs(aero)) * dt;
       st.speed = Math.abs(st.speed) <= d ? 0 : st.speed - Math.sign(st.speed) * d;
     }
     st.speed = clamp(st.speed, -CONFIG.maxReverse, CONFIG.maxSpeed);
@@ -295,8 +304,8 @@ export function createCarController(car, { bounds, obstacles = [], road = null }
     // +pitch lifts the nose (squat under throttle, dive under braking).
     const pitchTarget = clamp(aLong * CONFIG.pitchGain, -CONFIG.maxPitch, CONFIG.maxPitch);
     // Body leans away from the turn: left turn → right side drops (−roll).
-    const rock = (engine?.rock ?? 0) * CONFIG.rockGain;
-    const rollTarget = clamp(-aLat * CONFIG.rollGain + rock, -CONFIG.maxRoll, CONFIG.maxRoll);
+    const bodyRock = rock ? (engine?.rock ?? 0) * CONFIG.rockGain : 0;
+    const rollTarget = clamp(-aLat * CONFIG.rollGain + bodyRock, -CONFIG.maxRoll, CONFIG.maxRoll);
     const { stiffness, damping } = CONFIG.spring;
     body.rotation.x = stepSpring(st.pitch, pitchTarget, stiffness, damping, dt);
     body.rotation.z = stepSpring(st.roll, rollTarget, stiffness, damping, dt);
