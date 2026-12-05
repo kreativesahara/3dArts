@@ -51,7 +51,7 @@ export const VERSION_STATS = {
   },
 };
 
-export function computeBuildStats(slotVersions = {}) {
+export function computeBuildStats(slotVersions = {}, carName = 'Porsche 911 GT4 RS') {
   let downforceKg = 195; // stock GT4 total aero downforce (45 kg front + 150 kg rear)
   let dragDelta = 0;
   let gripDelta = 0;
@@ -72,7 +72,10 @@ export function computeBuildStats(slotVersions = {}) {
   // Aero drag reduction (e.g. wing delete) boosts Vmax slightly; high downforce trades ~2-3 mph.
   const topSpeedMph = Math.round(196 - dragDelta * 26);
   const dragCd = +(0.34 + dragDelta * 0.28).toFixed(2);
+  const modelName = carName || 'Porsche 911 GT4 RS';
   return {
+    modelName,
+    isCustomCar: modelName !== 'Porsche 911 GT4 RS',
     topSpeedMph,
     downforceKg: Math.max(20, downforceKg),
     dragCd,

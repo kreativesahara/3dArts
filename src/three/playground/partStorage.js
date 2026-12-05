@@ -16,12 +16,55 @@ const DB_NAME = 'garage-part-storage';
 const STORE_NAME = 'parts';
 const DB_VERSION = 1;
 
+export const FULL_CAR_SLOT_ID = '__full_car__';
+
 export const DEFAULT_FITMENT = {
   offset: [0, 0, 0],
   rotation: [0, 0, 0], // degrees [rx, ry, rz]
   scale: 1,
   mirrorX: false,
 };
+
+const STOCK_SIGN = {
+  line1: 'PORSCHE',
+  line2: '911',
+  displayName: 'Porsche 911 GT4 RS',
+  isStock: true,
+};
+
+function formatDisplayToken(token) {
+  if (/[A-Z]/.test(token) && /[a-z]/.test(token)) return token;
+  if (/\d/.test(token) || token.length <= 3) return token.toUpperCase();
+  return token.charAt(0).toUpperCase() + token.slice(1).toLowerCase();
+}
+
+/**
+ * Formats an uploaded car filename / label into 2 wall-sign lines
+ * plus a clean single-line UI display title.
+ */
+export function parseCarSignLines(rawName) {
+  const cleaned = String(rawName || '')
+    .replace(/\.(glb|gltf)$/i, '')
+    .replace(/_/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!cleaned || /^stock$/i.test(cleaned) || /^porsche\s+911\s+gt4\s+rs$/i.test(cleaned)) {
+    return { ...STOCK_SIGN };
+  }
+
+  let tokens = cleaned.split(' ').filter(Boolean);
+  if (tokens.length === 1 && tokens[0].includes('-') && tokens[0].length > 5) {
+    tokens = tokens[0].split('-').filter(Boolean);
+  }
+  if (tokens.length === 0) return { ...STOCK_SIGN };
+
+  const upper = tokens.map((t) => t.toUpperCase());
+  const line1 = upper[0];
+  const line2 = upper.slice(1).join(' ');
+  const displayName = tokens.map(formatDisplayToken).join(' ');
+  return { line1, line2, displayName, isStock: false };
+}
 
 function openDb() {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);

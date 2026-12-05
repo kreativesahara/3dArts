@@ -71,24 +71,22 @@ function rigWheels(rig, model, carLength) {
 }
 
 /**
- * @returns {Promise<object|null>} the rigged car, or null if `signal.aborted`
- *          became true while loading (the partial result is disposed).
+ * Rigs a parsed GLTF car scene (stock Porsche or uploaded full car GLB) for
+ * driving physics, electrics, hologram reveal, and live part swapping.
  */
-export default async function loadPorscheModel({ renderer, scene, camera, floorY, envMap, isMobile, onProgress, signal }) {
-  const { promise, unsubscribe } = loadModelBuffer(CAR_MODEL_URL, onProgress);
-  let buffer;
-  try {
-    buffer = await promise;
-  } finally {
-    unsubscribe();
-  }
-  if (signal.aborted) return null;
-
-  const loader = new GLTFLoader();
-  loader.setMeshoptDecoder(MeshoptDecoder); // no-op unless the file is meshopt-compressed
-  const gltf = await loader.parseAsync(buffer, CAR_MODEL_URL.replace(/[^/]*$/, ''));
+export async function rigCarGltf({
+  gltf,
+  renderer,
+  scene,
+  camera,
+  floorY,
+  envMap,
+  isMobile,
+  signal,
+  carName = null,
+}) {
   const model = gltf.scene;
-  if (signal.aborted) {
+  if (signal?.aborted) {
     disposeObject(model);
     return null;
   }
@@ -101,11 +99,18 @@ export default async function loadPorscheModel({ renderer, scene, camera, floorY
   rig.add(body);
   body.add(model);
 
-  // ── Normalise scale, centre on XZ, sit on y = 0 ─────────────
+  // ── Normalise orientation, scale, centre on XZ, sit on y = 0 ─
   const box = new THREE.Box3().setFromObject(model);
-  const rawSize = box.getSize(new THREE.Vector3());
+  let rawSize = box.getSize(new THREE.Vector3());
+  if (rawSize.x > rawSize.z * 1.25) {
+    model.rotation.y = Math.PI / 2;
+    model.updateMatrixWorld(true);
+    box.setFromObject(model);
+    rawSize = box.getSize(new THREE.Vector3());
+  }
   const targetLength = isMobile ? 5.5 : 7.5;
-  const modelScale = targetLength / Math.max(rawSize.x, rawSize.y, rawSize.z);
+  const maxDim = Math.max(rawSize.x, rawSize.y, rawSize.z, 1e-4);
+  const modelScale = targetLength / maxDim;
   model.scale.multiplyScalar(modelScale);
   model.updateMatrixWorld(true);
   box.setFromObject(model);
@@ -147,12 +152,19 @@ export default async function loadPorscheModel({ renderer, scene, camera, floorY
     for (const m of meshes) m.material = m.userData[kind === 'holo' ? 'holoMaterial' : 'cleanMaterial'];
   };
 
-  // Paint: the "paint" role material, in both sets.
+  // Paint: exact "paint" role material, or common third-party body paint names.
   const paintMaterials = [];
   for (const [clean, holo] of holoFor) {
     if (clean.name === 'paint') paintMaterials.push(clean, holo);
   }
-  if (paintMaterials.length === 0) console.warn('[car] the model has no "paint" material');
+  if (paintMaterials.length === 0) {
+    for (const [clean, holo] of holoFor) {
+      if (/^(car_?paint|body_?paint|body_?color|paint_?body)$/i.test(clean.name || '')) {
+        paintMaterials.push(clean, holo);
+      }
+    }
+  }
+  if (paintMaterials.length === 0 && !carName) console.warn('[car] the model has no "paint" material');
 
   // ── Wheels ───────────────────────────────────────────────────
   const { wheels, wheelbase } = rigWheels(rig, model, size.z);
@@ -177,7 +189,7 @@ export default async function loadPorscheModel({ renderer, scene, camera, floorY
   } else {
     applyMaterialSet('holo');
   }
-  if (signal.aborted) {
+  if (signal?.aborted) {
     disposeObject(rig, [...holoFor.values()]);
     return null;
   }
@@ -340,6 +352,8 @@ export default async function loadPorscheModel({ renderer, scene, camera, floorY
     wheels,
     wheelbase,
     modelScale,
+    modelName: carName || 'Porsche 911 GT4 RS',
+    isCustomCar: Boolean(carName),
     parts: parts.parts,
     slots: CAR_SLOTS,
     getSlotVersions: () => ({ ...slotVersions }),
@@ -380,8 +394,59 @@ export default async function loadPorscheModel({ renderer, scene, camera, floorY
       }
     },
     dispose() {
+      // Detach shared scene envMap before disposal so replacing cars never frees sky reflections.
+      rig.traverse((o) => {
+        if (!o.isMesh) return;
+        forEachMaterial(o, (m) => {
+          if (m.envMap === envMap) m.envMap = null;
+        });
+      });
+      for (const [clean, holo] of holoFor) {
+        if (clean?.envMap === envMap) clean.envMap = null;
+        if (holo?.envMap === envMap) holo.envMap = null;
+      }
       disposeObject(rig, holoDisposed ? [] : [...holoFor.values()]);
     },
   };
   return carResult;
+}
+
+/** Loads and rigs a full car GLB/GLTF from an uploaded ArrayBuffer. */
+export async function loadUploadedCarModel({
+  buffer,
+  carName,
+  renderer,
+  scene,
+  camera,
+  floorY,
+  envMap,
+  isMobile,
+  signal,
+}) {
+  await MeshoptDecoder.ready;
+  const loader = new GLTFLoader();
+  loader.setMeshoptDecoder(MeshoptDecoder);
+  const gltf = await loader.parseAsync(buffer.slice(0), '');
+  return rigCarGltf({ gltf, renderer, scene, camera, floorY, envMap, isMobile, signal, carName });
+}
+
+/**
+ * @returns {Promise<object|null>} the rigged car, or null if `signal.aborted`
+ *          became true while loading (the partial result is disposed).
+ */
+export default async function loadPorscheModel({ renderer, scene, camera, floorY, envMap, isMobile, onProgress, signal }) {
+  const { promise, unsubscribe } = loadModelBuffer(CAR_MODEL_URL, onProgress);
+  let buffer;
+  try {
+    buffer = await promise;
+  } finally {
+    unsubscribe();
+  }
+  if (signal?.aborted) return null;
+
+  await MeshoptDecoder.ready;
+  const loader = new GLTFLoader();
+  loader.setMeshoptDecoder(MeshoptDecoder); // no-op unless the file is meshopt-compressed
+  const gltf = await loader.parseAsync(buffer, CAR_MODEL_URL.replace(/[^/]*$/, ''));
+  return rigCarGltf({ gltf, renderer, scene, camera, floorY, envMap, isMobile, signal });
 }

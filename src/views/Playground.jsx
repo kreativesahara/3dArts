@@ -92,7 +92,7 @@ const Playground = () => {
       )}
 
       {/* UI overlays — only animate in when loaded */}
-      <PlaygroundHeader isLoaded={isLoaded} />
+      <PlaygroundHeader isLoaded={isLoaded} api={api} />
 
       {/* Live speedometer HUD — drive mode only */}
       {isDriving && <PlaygroundHUD isLoaded={isLoaded} api={api} />}

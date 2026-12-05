@@ -8,8 +8,10 @@ import {
 import { isModelCached } from '../../three/playground/modelCache';
 import {
   DEFAULT_FITMENT,
+  FULL_CAR_SLOT_ID,
   deleteStoredPart,
   listStoredParts,
+  parseCarSignLines,
   parseUploadedPart,
   saveStoredPart,
 } from '../../three/playground/partStorage';
@@ -20,7 +22,10 @@ const formatBytes = (bytes) => {
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 };
 
-const UPLOADABLE_SLOTS = Object.values(CAR_SLOTS).map((s) => ({ id: s.id, label: s.label }));
+const UPLOADABLE_SLOTS = [
+  { id: FULL_CAR_SLOT_ID, label: 'Full Car (.GLB / .GLTF)' },
+  ...Object.values(CAR_SLOTS).map((s) => ({ id: s.id, label: s.label })),
+];
 
 const BUILTIN_STORAGE_CATALOG = [
   { slotId: 'headlamp_L', equipSlots: ['headlamp_L', 'headlamp_R'], versionId: 'gt_yellow', title: 'GT Yellow DRL Headlamps' },
@@ -63,9 +68,10 @@ const CarSlotsPanel = ({ api, isLoaded, externalSlotPick = null, restoredBuild =
   const [tab, setTab] = useState('slots'); // 'slots' | 'storage'
   const [activeGroupId, setActiveGroupId] = useState(CUSTOMIZABLE_SLOTS[0].id);
   const [versions, setVersions] = useState({});
+  const [mountedCarId, setMountedCarId] = useState(null);
   const [loading, setLoading] = useState(null); // { label, loaded, total }
   const [storedParts, setStoredParts] = useState([]);
-  const [uploadSlotId, setUploadSlotId] = useState('front_bumper');
+  const [uploadSlotId, setUploadSlotId] = useState(FULL_CAR_SLOT_ID);
   const [autoFit, setAutoFit] = useState(true);
   const [autoFrame, setAutoFrame] = useState(true);
   const [editingUploadId, setEditingUploadId] = useState(null);
@@ -80,12 +86,15 @@ const CarSlotsPanel = ({ api, isLoaded, externalSlotPick = null, restoredBuild =
     if (!isLoaded) return;
     const v = api.current?.getSlotVersions?.();
     if (v) setVersions(v);
+    const bs = api.current?.getBuildState?.();
+    if (bs) setMountedCarId(bs.carId || null);
     listStoredParts().then(setStoredParts);
   }, [api, isLoaded]);
 
   useEffect(() => {
-    if (!restoredBuild?.slots) return;
-    setVersions(restoredBuild.slots);
+    if (!restoredBuild) return;
+    if (restoredBuild.slots) setVersions(restoredBuild.slots);
+    setMountedCarId(restoredBuild.carId || null);
   }, [restoredBuild]);
 
   // Respond to clicking a car part directly in the 3D viewport.
@@ -138,6 +147,7 @@ const CarSlotsPanel = ({ api, isLoaded, externalSlotPick = null, restoredBuild =
       );
       const updated = api.current?.getSlotVersions?.();
       if (updated) setVersions(updated);
+      onBuildApply?.(api.current?.getBuildState?.());
     } catch {
       setErrorMsg('Failed to load part file.');
     } finally {
@@ -156,6 +166,7 @@ const CarSlotsPanel = ({ api, isLoaded, externalSlotPick = null, restoredBuild =
         paintHex: preset.paintHex ?? api.current?.getCarColor?.(),
         finish: preset.finish,
         plateText: api.current?.getPlateText?.() || 'GT4 RS',
+        carId: preset.id === 'stock' ? null : mountedCarId,
         slots: preset.slots,
       };
       await api.current?.applyBuildState?.(target, { persist: true });
@@ -247,18 +258,28 @@ const CarSlotsPanel = ({ api, isLoaded, externalSlotPick = null, restoredBuild =
       };
       await saveStoredPart(record);
       setStoredParts((prev) => [record, ...prev]);
-      setEditingUploadId(record.id);
       await api.current?.refreshStorageRack?.();
-      await api.current?.previewStoragePart?.({
-        slotId: record.slotId,
-        buffer: record.buffer,
-        autoFit: record.autoFit,
-        fitment: record.fitment,
-        lampMap: record.lampMap,
-        fileName: record.fileName,
-        focus: true,
-      });
-      setStatusMsg(`Stored "${record.name}" on rack (${formatBytes(record.bytes)})`);
+      if (record.slotId === FULL_CAR_SLOT_ID) {
+        await api.current?.mountUploadedCar?.(record);
+        const bs = api.current?.getBuildState?.();
+        setMountedCarId(bs?.carId || record.id);
+        if (bs?.slots) setVersions(bs.slots);
+        onBuildApply?.(bs);
+        const signTitle = parseCarSignLines(record.name).displayName;
+        setStatusMsg(`Mounted "${signTitle}" & updated garage wall sign`);
+      } else {
+        setEditingUploadId(record.id);
+        await api.current?.previewStoragePart?.({
+          slotId: record.slotId,
+          buffer: record.buffer,
+          autoFit: record.autoFit,
+          fitment: record.fitment,
+          lampMap: record.lampMap,
+          fileName: record.fileName,
+          focus: true,
+        });
+        setStatusMsg(`Stored "${record.name}" on rack (${formatBytes(record.bytes)})`);
+      }
     } catch (err) {
       setErrorMsg(err?.message || 'Could not parse uploaded 3D part.');
     } finally {
@@ -294,16 +315,44 @@ const CarSlotsPanel = ({ api, isLoaded, externalSlotPick = null, restoredBuild =
     setLoading({ label: `mount:${item.id}`, loaded: item.bytes, total: item.bytes });
     try {
       const mountObj = targetSlotOverride ? { ...item, slotId: targetSlotOverride } : item;
-      const ok = await api.current?.mountUploadedPart?.(mountObj);
+      const ok =
+        mountObj.slotId === FULL_CAR_SLOT_ID
+          ? await api.current?.mountUploadedCar?.(mountObj)
+          : await api.current?.mountUploadedPart?.(mountObj);
       if (ok) {
-        const updated = api.current?.getSlotVersions?.();
-        if (updated) setVersions(updated);
-        setStatusMsg(`Mounted "${item.name}" to ${CAR_SLOTS[mountObj.slotId]?.label || mountObj.slotId}`);
+        const bs = api.current?.getBuildState?.();
+        if (bs?.slots) setVersions(bs.slots);
+        setMountedCarId(bs?.carId || null);
+        onBuildApply?.(bs);
+        if (mountObj.slotId === FULL_CAR_SLOT_ID) {
+          setStatusMsg(`Mounted "${parseCarSignLines(item.name).displayName}"`);
+        } else {
+          setStatusMsg(`Mounted "${item.name}" to ${CAR_SLOTS[mountObj.slotId]?.label || mountObj.slotId}`);
+        }
       } else {
         setErrorMsg('Unable to mount uploaded part onto slot.');
       }
     } catch {
       setErrorMsg('Failed to mount uploaded part.');
+    } finally {
+      setLoading(null);
+    }
+  };
+
+  const handleRestoreStockCar = async () => {
+    if (loading) return;
+    setErrorMsg('');
+    setStatusMsg('');
+    setLoading({ label: 'restore:stock', loaded: 50, total: 100 });
+    try {
+      const ok = await api.current?.restoreStockCar?.();
+      if (ok) {
+        const bs = api.current?.getBuildState?.();
+        if (bs?.slots) setVersions(bs.slots);
+        setMountedCarId(null);
+        onBuildApply?.(bs);
+        setStatusMsg('Restored Porsche 911 GT4');
+      }
     } finally {
       setLoading(null);
     }
@@ -371,11 +420,16 @@ const CarSlotsPanel = ({ api, isLoaded, externalSlotPick = null, restoredBuild =
   };
 
   const handleDeleteCustom = async (id) => {
+    if (mountedCarId === id) {
+      await api.current?.restoreStockCar?.();
+      setMountedCarId(null);
+      onBuildApply?.(api.current?.getBuildState?.());
+    }
     await deleteStoredPart(id);
     setStoredParts((prev) => prev.filter((p) => p.id !== id));
     if (editingUploadId === id) setEditingUploadId(null);
     await api.current?.refreshStorageRack?.();
-    setStatusMsg('Removed part from garage storage.');
+    setStatusMsg('Removed item from garage storage.');
   };
 
   const progressPct =
@@ -622,7 +676,7 @@ const CarSlotsPanel = ({ api, isLoaded, externalSlotPick = null, restoredBuild =
               >
                 <div className="flex items-center justify-between gap-1.5">
                   <label htmlFor="upload-slot-select" className="font-mono text-[9px] text-white/45 uppercase">
-                    Slot
+                    Target
                   </label>
                   <select
                     id="upload-slot-select"
@@ -638,15 +692,17 @@ const CarSlotsPanel = ({ api, isLoaded, externalSlotPick = null, restoredBuild =
                   </select>
                 </div>
 
-                <label className="flex items-center gap-1.5 text-[10px] text-white/65 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={autoFit}
-                    onChange={(e) => setAutoFit(e.target.checked)}
-                    className="accent-cyan-400"
-                  />
-                  Auto-fit uploaded size to slot
-                </label>
+                {uploadSlotId !== FULL_CAR_SLOT_ID && (
+                  <label className="flex items-center gap-1.5 text-[10px] text-white/65 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={autoFit}
+                      onChange={(e) => setAutoFit(e.target.checked)}
+                      className="accent-cyan-400"
+                    />
+                    Auto-fit uploaded size to slot
+                  </label>
+                )}
 
                 <input
                   ref={fileInputRef}
@@ -661,22 +717,34 @@ const CarSlotsPanel = ({ api, isLoaded, externalSlotPick = null, restoredBuild =
                   onClick={() => fileInputRef.current?.click()}
                   className="w-full py-1.5 rounded-lg bg-white text-black font-semibold text-[11px] hover:brightness-90 disabled:opacity-50 transition"
                 >
-                  + Upload Part (.GLB / .GLTF)
+                  {uploadSlotId === FULL_CAR_SLOT_ID ? '+ Upload Car (.GLB / .GLTF)' : '+ Upload Part (.GLB / .GLTF)'}
                 </button>
               </div>
 
-              {/* Uploaded custom parts + Fitment & Lamp Mapping */}
+              {mountedCarId && (
+                <button
+                  type="button"
+                  disabled={!!loading}
+                  onClick={handleRestoreStockCar}
+                  className="w-full py-1.5 px-2.5 rounded-xl border border-amber-400/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25 font-mono text-[10px] transition"
+                >
+                  Restore Stock Porsche 911
+                </button>
+              )}
+
+              {/* Uploaded custom cars & parts + Fitment & Lamp Mapping */}
               {storedParts.length > 0 && (
                 <div className="flex flex-col gap-1 max-h-56 overflow-y-auto pr-0.5">
                   <span className="font-mono text-[9px] text-white/40 uppercase tracking-wider px-0.5">
                     Uploaded Storage ({storedParts.length})
                   </span>
                   {storedParts.map((item) => {
-                    const mounted = versions[item.slotId] === `custom:${item.id}`;
-                    const editing = editingUploadId === item.id;
+                    const isFullCar = item.slotId === FULL_CAR_SLOT_ID;
+                    const mounted = isFullCar ? mountedCarId === item.id : versions[item.slotId] === `custom:${item.id}`;
+                    const editing = !isFullCar && editingUploadId === item.id;
                     const fit = item.fitment || DEFAULT_FITMENT;
-                    const opp = oppositeSlot(item.slotId);
-                    const isLightSlot = item.slotId.startsWith('headlamp_') || item.slotId.startsWith('taillamp_');
+                    const opp = isFullCar ? null : oppositeSlot(item.slotId);
+                    const isLightSlot = !isFullCar && (item.slotId.startsWith('headlamp_') || item.slotId.startsWith('taillamp_'));
                     const lampChoices = item.slotId.startsWith('taillamp_') ? LAMP_CHANNELS.taillamp : LAMP_CHANNELS.headlamp;
 
                     return (
@@ -690,7 +758,7 @@ const CarSlotsPanel = ({ api, isLoaded, externalSlotPick = null, restoredBuild =
                           <span className="font-mono text-[9px] text-white/45 flex-shrink-0">{formatBytes(item.bytes)}</span>
                         </div>
                         <div className="flex items-center justify-between gap-1 text-[9px] font-mono text-white/50">
-                          <span className="truncate">{CAR_SLOTS[item.slotId]?.label || item.slotId}</span>
+                          <span className="truncate">{isFullCar ? 'Full Car' : CAR_SLOTS[item.slotId]?.label || item.slotId}</span>
                           <div className="flex gap-1">
                             <button
                               type="button"
@@ -706,13 +774,15 @@ const CarSlotsPanel = ({ api, isLoaded, externalSlotPick = null, restoredBuild =
                             >
                               {mounted ? 'Mounted' : 'Mount'}
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => setEditingUploadId(editing ? null : item.id)}
-                              className={`px-1.5 py-0.5 rounded border ${editing ? 'border-cyan-400 text-cyan-200' : 'border-white/15 text-white/70'}`}
-                            >
-                              Fit
-                            </button>
+                            {!isFullCar && (
+                              <button
+                                type="button"
+                                onClick={() => setEditingUploadId(editing ? null : item.id)}
+                                className={`px-1.5 py-0.5 rounded border ${editing ? 'border-cyan-400 text-cyan-200' : 'border-white/15 text-white/70'}`}
+                              >
+                                Fit
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => {

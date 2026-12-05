@@ -6,7 +6,7 @@ import buildGarage from './buildGarage';
 import buildAerodrome from './buildAerodrome';
 import buildLighting from './buildLighting';
 import { createLightingDirector } from './lightingModes';
-import loadPorscheModel from './loadPorscheModel';
+import loadPorscheModel, { loadUploadedCarModel } from './loadPorscheModel';
 import { createCamera, resizeCamera } from './createCamera';
 import { createCameraRig } from './cameraRig';
 import { createCarController, createKeyboardInput, NO_INPUT } from './carController';
@@ -18,7 +18,7 @@ import { createCollisionFx } from './collisionFx';
 import { createCarElectrics, createElectricLights } from './carElectrics';
 import { CAR_SLOTS, computeBuildStats, loadSlotVersion, readSavedBuild, writeSavedBuild } from './carSlots';
 import { exportObjectToGlbBuffer, triggerBlobDownload } from './exportPart';
-import { listStoredParts, parseUploadedPart } from './partStorage';
+import { FULL_CAR_SLOT_ID, listStoredParts, parseCarSignLines, parseUploadedPart } from './partStorage';
 import { disposeObject } from './disposeObject';
 import { clamp, easeInOutSine, isMobileViewport, prefersReducedMotion } from './math';
 
@@ -69,7 +69,7 @@ const idleApi = () => ({
   focusFeature: () => { },
   focusSlot: () => { },
   setAutoFrame: () => { },
-  getBuildState: () => ({ paintHex: null, finish: 'gloss', plateText: 'GT4 RS', slots: {} }),
+  getBuildState: () => ({ paintHex: null, finish: 'gloss', plateText: 'GT4 RS', carId: null, carName: 'Porsche 911 GT4 RS', slots: {} }),
   applyBuildState: async () => false,
   toggleTurntable: () => { },
   setLightingMode: () => { },
@@ -97,6 +97,8 @@ const idleApi = () => ({
   setSlotVersion: async () => false,
   previewStoragePart: async () => false,
   mountUploadedPart: async () => false,
+  mountUploadedCar: async () => false,
+  restoreStockCar: async () => false,
   exportSlotPart: async () => null,
   exportFullCar: async () => null,
   exportStoredPart: () => 0,
@@ -240,9 +242,17 @@ export default function useGarageScene(options = {}) {
     let paintFinish = 'gloss';
     let plateText = 'GT4 RS';
     let customPaintHex = null;
+    let mountedCarId = null;
+    let mountedCarName = 'Porsche 911 GT4 RS';
     let customPlateTex = null;
     let autoFrame = true;
     let exhaust = null;
+
+    function updateWallCarIdentity(rawName) {
+      const parsed = garage.setWallSignName(rawName);
+      mountedCarName = parsed.displayName;
+      return parsed;
+    }
 
     function persistCurrentBuild() {
       if (!car) return;
@@ -250,6 +260,8 @@ export default function useGarageScene(options = {}) {
         paintHex: customPaintHex,
         finish: paintFinish,
         plateText,
+        carId: mountedCarId,
+        carName: mountedCarName,
         slots: car.getSlotVersions(),
       });
     }
@@ -332,7 +344,7 @@ export default function useGarageScene(options = {}) {
 
     function syncBuildStats() {
       if (!car) return;
-      currentBuildStats = computeBuildStats(car.getSlotVersions());
+      currentBuildStats = computeBuildStats(car.getSlotVersions(), mountedCarName);
       controller?.setAeroModifiers({
         dragDelta: currentBuildStats.dragDelta,
         gripDelta: currentBuildStats.gripDelta,
@@ -399,6 +411,8 @@ export default function useGarageScene(options = {}) {
         paintHex: customPaintHex,
         finish: paintFinish,
         plateText,
+        carId: mountedCarId,
+        carName: mountedCarName,
         slots: car ? car.getSlotVersions() : {},
       }),
       focusSlot(slotId) {
@@ -466,7 +480,8 @@ export default function useGarageScene(options = {}) {
           const url = URL.createObjectURL(blob);
           const a = document.createElement('a');
           a.href = url;
-          a.download = `porsche-gt4-garage-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.png`;
+          const slug = mountedCarName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'custom-car';
+          a.download = `${slug}-garage-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.png`;
           a.click();
           setTimeout(() => URL.revokeObjectURL(url), 1000);
         }, 'image/png');
@@ -562,6 +577,9 @@ export default function useGarageScene(options = {}) {
             electrics?.rewire?.();
           }
           if (slotId.startsWith('plate_')) applyPlateTexture(plateText);
+          if ((slotId === 'shell' || slotId === 'chassis') && versionId === 'stock' && !mountedCarId) {
+            updateWallCarIdentity(null);
+          }
           applyPaintFinish(paintFinish);
           syncBuildStats();
           if (persist) persistCurrentBuild();
@@ -599,7 +617,8 @@ export default function useGarageScene(options = {}) {
       async exportFullCar() {
         if (!car) return null;
         const buf = await (car.exportCarBuildGlb ? car.exportCarBuildGlb() : exportObjectToGlbBuffer(car.rig));
-        const fileName = 'porsche-gt4-custom.glb';
+        const slug = mountedCarName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'custom-car';
+        const fileName = `${slug}-custom.glb`;
         const bytes = triggerBlobDownload(buf, fileName);
         return { fileName, bytes };
       },
@@ -608,8 +627,11 @@ export default function useGarageScene(options = {}) {
         const fileName = item.fileName || `${item.slotId || 'part'}-${item.name || 'custom'}.glb`;
         return triggerBlobDownload(item.buffer, fileName.endsWith('.glb') ? fileName : `${fileName}.glb`);
       },
-      async mountUploadedPart({ id, slotId, buffer, autoFit = true, fitment, lampMap, fileName }, { persist = true } = {}) {
+      async mountUploadedPart({ id, name, slotId, buffer, autoFit = true, fitment, lampMap, fileName }, { persist = true } = {}) {
         if (!car || !buffer || !slotId) return false;
+        if (slotId === FULL_CAR_SLOT_ID) {
+          return apiRef.current.mountUploadedCar({ id, name: name || fileName, buffer }, { persist });
+        }
         const parsed = await parseUploadedPart(buffer, { slotId, autoFit, fitment, lampMap, fileName });
         if (signal.aborted) return false;
         const ok = car.swapPart(slotId, parsed.node);
@@ -619,6 +641,9 @@ export default function useGarageScene(options = {}) {
             electrics?.rewire?.();
           }
           if (slotId.startsWith('plate_')) applyPlateTexture(plateText);
+          if (slotId === 'shell' || slotId === 'chassis') {
+            updateWallCarIdentity(name || fileName);
+          }
           applyPaintFinish(paintFinish);
           syncBuildStats();
           if (persist) persistCurrentBuild();
@@ -627,8 +652,65 @@ export default function useGarageScene(options = {}) {
         }
         return ok;
       },
+      async mountUploadedCar({ id, name, fileName, buffer }, { persist = true } = {}) {
+        if (!buffer || signal.aborted) return false;
+        const info = parseCarSignLines(name || fileName);
+        const nextCar = await loadUploadedCarModel({
+          buffer,
+          carName: info.displayName,
+          renderer,
+          scene,
+          camera,
+          floorY: garage.bounds.floorY,
+          envMap: envTarget.texture,
+          isMobile,
+          signal,
+        });
+        if (!nextCar || signal.aborted) return false;
+        mountedCarId = id || null;
+        installLoadedCar(nextCar, { skipReveal: reveal.done, carDisplayName: name || fileName });
+        if (persist) persistCurrentBuild();
+        emit('onBuildRestored', apiRef.current.getBuildState());
+        return true;
+      },
+      async restoreStockCar({ persist = true } = {}) {
+        if (signal.aborted) return false;
+        if (!mountedCarId) {
+          updateWallCarIdentity(null);
+          syncBuildStats();
+          if (persist) persistCurrentBuild();
+          return true;
+        }
+        const stockCar = await loadPorscheModel({
+          renderer,
+          scene,
+          camera,
+          floorY: garage.bounds.floorY,
+          envMap: envTarget.texture,
+          isMobile,
+          signal,
+        });
+        if (!stockCar || signal.aborted) return false;
+        mountedCarId = null;
+        installLoadedCar(stockCar, { skipReveal: reveal.done, carDisplayName: null });
+        if (persist) persistCurrentBuild();
+        emit('onBuildRestored', apiRef.current.getBuildState());
+        return true;
+      },
       async applyBuildState(build, { persist = true } = {}) {
         if (!car || !build) return false;
+        const storedList = await listStoredParts();
+        const storedById = new Map(storedList.map((r) => [r.id, r]));
+
+        if (build.carId && build.carId !== mountedCarId) {
+          const savedCar = storedById.get(build.carId);
+          if (savedCar) {
+            await apiRef.current.mountUploadedCar(savedCar, { persist: false });
+          }
+        } else if (!build.carId && mountedCarId) {
+          await apiRef.current.restoreStockCar({ persist: false });
+        }
+
         if (build.paintHex !== undefined && build.paintHex !== null) {
           apiRef.current.setCarColor(build.paintHex, { persist: false });
         }
@@ -640,8 +722,6 @@ export default function useGarageScene(options = {}) {
         }
         const desiredSlots = build.slots || {};
         const currentSlots = car.getSlotVersions();
-        const storedList = await listStoredParts();
-        const storedById = new Map(storedList.map((r) => [r.id, r]));
 
         const tasks = [];
         for (const slotId of Object.keys(currentSlots)) {
@@ -658,6 +738,18 @@ export default function useGarageScene(options = {}) {
           }
         }
         await Promise.all(tasks);
+        if (mountedCarId) {
+          const item = storedById.get(mountedCarId);
+          updateWallCarIdentity(item?.name || item?.fileName || build.carName);
+        } else {
+          const customShell = desiredSlots.shell?.startsWith('custom:')
+            ? storedById.get(desiredSlots.shell.slice('custom:'.length))
+            : desiredSlots.chassis?.startsWith('custom:')
+              ? storedById.get(desiredSlots.chassis.slice('custom:'.length))
+              : null;
+          updateWallCarIdentity(customShell ? customShell.name || customShell.fileName : build.carName || null);
+        }
+        syncBuildStats();
         if (persist) persistCurrentBuild();
         return true;
       },
@@ -808,6 +900,69 @@ export default function useGarageScene(options = {}) {
     canvas.addEventListener('pointerdown', onCanvasPointerDown);
     canvas.addEventListener('pointerup', onCanvasPointerUp);
 
+    function installLoadedCar(loaded, { skipReveal = false, carDisplayName = null } = {}) {
+      if (!loaded || signal.aborted) return;
+      if (car) {
+        // Rescue shared scene light sources before disposing the previous car rig.
+        carLights.beams.forEach((b) => {
+          scene.add(b);
+          scene.add(b.target);
+        });
+        scene.add(carLights.rear);
+        exhaust?.dispose();
+        scene.remove(car.rig);
+        car.dispose();
+      }
+
+      car = loaded;
+      controller = createCarController(car, {
+        bounds: garage.bounds,
+        obstacles: garage.obstacles,
+        road: aerodrome.bounds,
+      });
+      scene.add(car.rig);
+      exhaust = createExhaustFx(car, { scene, renderer, camera, maxParticles: isMobile ? 90 : 180 });
+      if (!collisionFx) {
+        collisionFx = createCollisionFx(scene, {
+          renderer,
+          camera,
+          floorY: garage.bounds.floorY,
+          maxSparks: isMobile ? 70 : 140,
+        });
+      }
+      electrics = createCarElectrics(car, carLights, {
+        reducedMotion,
+        onSound: (name) => {
+          // Never let an audio problem break the frame loop.
+          try {
+            audio?.playSfx(name);
+          } catch (err) {
+            console.warn('[garage] sfx failed', err);
+          }
+        },
+        onChange: (state) => {
+          electricsState = state;
+          electricsListeners.forEach((fn) => fn(state));
+        },
+      });
+      updateWallCarIdentity(carDisplayName);
+      syncBuildStats();
+
+      if (skipReveal || reducedMotion) {
+        car.finishReveal();
+        lighting.setEnvTargets(car.cleanMaterials);
+      } else {
+        lighting.setEnvTargets([...car.cleanMaterials, ...car.holoMaterials]);
+      }
+
+      // Stock the 3D garage storage racks with uploaded + swappable 3D part models
+      refreshStorageRack();
+      if (car.parts?.wing) garage.setStoragePreview(cloneCleanPart(car.parts.wing), { owned: false });
+
+      lights.followTarget(car.rig.position);
+      renderer.shadowMap.needsUpdate = true;
+    }
+
     // ── Load the car ──────────────────────────────────────────
     emit('onLoadState', { phase: 'downloading', loaded: 0, total: 0 });
     loadPorscheModel({
@@ -826,46 +981,11 @@ export default function useGarageScene(options = {}) {
     })
       .then((loaded) => {
         if (!loaded || signal.aborted) return;
-        car = loaded;
-        controller = createCarController(car, {
-          bounds: garage.bounds,
-          obstacles: garage.obstacles,
-          road: aerodrome.bounds,
-        });
-        scene.add(car.rig);
-        exhaust = createExhaustFx(car, { scene, renderer, camera, maxParticles: isMobile ? 90 : 180 });
-        collisionFx = createCollisionFx(scene, {
-          renderer,
-          camera,
-          floorY: garage.bounds.floorY,
-          maxSparks: isMobile ? 70 : 140,
-        });
-        electrics = createCarElectrics(car, carLights, {
-          reducedMotion,
-          onSound: (name) => {
-            // Never let an audio problem break the frame loop.
-            try {
-              audio?.playSfx(name);
-            } catch (err) {
-              console.warn('[garage] sfx failed', err);
-            }
-          },
-          onChange: (state) => {
-            electricsState = state;
-            electricsListeners.forEach((fn) => fn(state));
-          },
-        });
-        lighting.setEnvTargets([...car.cleanMaterials, ...car.holoMaterials]);
-        // Stock the 3D garage storage racks with uploaded + swappable 3D part models
-        refreshStorageRack();
-        if (car.parts?.wing) garage.setStoragePreview(cloneCleanPart(car.parts.wing), { owned: false });
-
-        lights.followTarget(car.rig.position);
-        renderer.shadowMap.needsUpdate = true;
+        installLoadedCar(loaded, { skipReveal: reducedMotion, carDisplayName: null });
         if (reducedMotion) reveal.t = 1;
         emit('onLoadState', { phase: 'ready', loaded: 1, total: 1 });
 
-        // Restore any previously saved build (paint, finish, plate, swapped slots)
+        // Restore any previously saved build (paint, finish, plate, custom car, swapped slots)
         const savedBuild = readSavedBuild();
         if (savedBuild) {
           apiRef.current.applyBuildState(savedBuild, { persist: false }).then(() => {

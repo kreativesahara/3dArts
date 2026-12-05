@@ -3,6 +3,8 @@ import { motion, AnimatePresence } from 'framer-motion';
 
 const PlaygroundSpecs = ({ isLoaded, api }) => {
   const [stats, setStats] = useState({
+    modelName: 'Porsche 911 GT4 RS',
+    isCustomCar: false,
     topSpeedMph: 196,
     downforceKg: 195,
     dragCd: 0.34,
@@ -35,16 +37,16 @@ const PlaygroundSpecs = ({ isLoaded, api }) => {
               <h4 className="font-mono text-sm tracking-widest uppercase text-text-primary">
                 Vehicle Specs
               </h4>
-              {stats.customizedCount > 0 && (
+              {(stats.customizedCount > 0 || stats.isCustomCar) && (
                 <span className="ml-auto font-mono text-[10px] px-1.5 py-0.5 rounded bg-accent-secondary/20 text-cyan-200 border border-cyan-400/30">
-                  CUSTOM ({stats.customizedCount})
+                  CUSTOM ({stats.customizedCount || 1})
                 </span>
               )}
             </div>
 
             {/* Spec List */}
             <div className="flex flex-col gap-4">
-              <SpecRow label="Model" value="Porsche 911 GT4 RS" />
+              <SpecRow label="Model" value={stats.modelName || 'Porsche 911 GT4 RS'} />
               <SpecRow label="Engine" value="4.0L Flat-6 · 7 PDK" />
               <SpecRow label="Power" value="493 hp @ 8000 rpm" />
               <SpecRow label="Top Speed" value={`${stats.topSpeedMph} mph`} />

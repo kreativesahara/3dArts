@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Reflector } from 'three/examples/jsm/objects/Reflector';
 import { disposeObject } from './disposeObject';
+import { parseCarSignLines } from './partStorage';
 
 /* ── Room dimensions (shared with physics + camera) ─────────── */
 export const GARAGE = {
@@ -135,7 +136,7 @@ export default function buildGarage(scene) {
   scene.add(stripe2);
   assets.push(stripe2);
 
-  // ── "PORSCHE / 911" Wall Sign (Michroma — Porsche-style font) ─
+  // ── Dynamic Back-Wall Neon Sign (assumes uploaded car name) ──
   const signCanvas = document.createElement('canvas');
   signCanvas.width = 1024;
   signCanvas.height = 512;
@@ -155,37 +156,45 @@ export default function buildGarage(scene) {
   scene.add(sign);
   assets.push(sign);
 
-  // Draw the sign text (called after font loads)
+  const signState = { line1: 'PORSCHE', line2: '911' };
+
+  function fitSignFont(ctx, text, startPx, minPx, maxWidth = 930) {
+    let px = startPx;
+    while (px > minPx) {
+      ctx.font = `${px}px Michroma, sans-serif`;
+      if (ctx.measureText(text).width <= maxWidth) break;
+      px -= 6;
+    }
+    ctx.font = `${px}px Michroma, sans-serif`;
+    return px;
+  }
+
+  // Draw the active sign text (re-called once webfont finishes loading)
   function drawSignText() {
     const ctx = signCanvas.getContext('2d');
     ctx.clearRect(0, 0, signCanvas.width, signCanvas.height);
     ctx.textAlign = 'center';
 
-    // ─ Line 1: "PORSCHE" ─
-    const porscheY = 170;
-    ctx.shadowColor = '#6c63ff';
-    ctx.shadowBlur = 40;
-    ctx.fillStyle = '#6c63ff';
-    ctx.font = '130px Michroma, sans-serif';
-    ctx.fillText('PORSCHE', signCanvas.width / 2, porscheY);
-    // Crisp white pass
-    ctx.shadowColor = '#00d4ff';
-    ctx.shadowBlur = 20;
-    ctx.fillStyle = '#f0f0f5';
-    ctx.fillText('PORSCHE', signCanvas.width / 2, porscheY);
+    const drawNeonLine = (text, y, startPx, minPx, glowBlur, coreBlur) => {
+      if (!text) return;
+      fitSignFont(ctx, text, startPx, minPx);
+      ctx.shadowColor = '#6c63ff';
+      ctx.shadowBlur = glowBlur;
+      ctx.fillStyle = '#6c63ff';
+      ctx.fillText(text, signCanvas.width / 2, y);
 
-    // ─ Line 2: "911" ─
-    const nineY = 370;
-    ctx.shadowColor = '#6c63ff';
-    ctx.shadowBlur = 50;
-    ctx.fillStyle = '#6c63ff';
-    ctx.font = '200px Michroma, sans-serif';
-    ctx.fillText('911', signCanvas.width / 2, nineY);
-    // Crisp white pass
-    ctx.shadowColor = '#00d4ff';
-    ctx.shadowBlur = 25;
-    ctx.fillStyle = '#f0f0f5';
-    ctx.fillText('911', signCanvas.width / 2, nineY);
+      ctx.shadowColor = '#00d4ff';
+      ctx.shadowBlur = coreBlur;
+      ctx.fillStyle = '#f0f0f5';
+      ctx.fillText(text, signCanvas.width / 2, y);
+    };
+
+    if (!signState.line2) {
+      drawNeonLine(signState.line1, 295, 160, 52, 48, 24);
+    } else {
+      drawNeonLine(signState.line1, 170, 130, 44, 40, 20);
+      drawNeonLine(signState.line2, 370, 200, 52, 50, 25);
+    }
 
     signTexture.needsUpdate = true;
   }
@@ -773,6 +782,13 @@ export default function buildGarage(scene) {
     tubeEmissive: tubeMat.emissiveIntensity,
     storageRackGroup,
     storageSlotCount: shelfSlots.length,
+    setWallSignName(rawName) {
+      const parsed = parseCarSignLines(rawName);
+      signState.line1 = parsed.line1;
+      signState.line2 = parsed.line2;
+      drawSignText();
+      return parsed;
+    },
     setStoragePreview(object3D, { owned = false } = {}) {
       clearGroupChildren(storageStage, storageStageOwned);
       storageStageOwned = owned;
