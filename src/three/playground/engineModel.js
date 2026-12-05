@@ -34,17 +34,17 @@ export const ENGINE = {
   limiter: 8000,
   redline: 7500,      // where the tach turns red
   gearsMph: [40, 68, 98, 132, 166, 198, 238], // 7-speed PDK road speed at limiter
-  gearTorque: [1.05, 0.8, 0.6, 0.26, 0.205, 0.178, 0.165], // snappy 1-3, tough climb 4+
+  gearTorque: [1.0, 0.74, 0.52, 0.2, 0.155, 0.132, 0.122], // tough high-gear climb from D4 upward
   reverseMph: 55,
   maxMph: 196,        // Porsche GT4 RS top speed (315 km/h) at controller maxSpeed
-  upshiftMin: 3400,   // light-throttle / coast upshift rpm
-  upshiftMax: 7550,   // full-throttle upshift rpm
-  downshiftMin: 1850, // coasting downshift rpm
-  downshiftMax: 4300, // full-throttle kickdown rpm
-  shiftCut: 0.16,     // s of torque cut on D1..D4 upshifts
-  highShiftCut: { 5: 0.34, 6: 0.46, 7: 0.58 }, // pronounced pause shifting into 5, 6, 7
-  highShiftLag: { 5: 0.85, 6: 1.15, 7: 1.45 }, // post-shift torque spool/recovery lag (s)
-  shiftCooldown: 0.45,// s minimum after an upshift (prevents hunting)
+  upshiftMin: 3600,   // light-throttle / coast upshift rpm
+  upshiftMax: 7650,   // must wind closer to redline for high-gear shifts
+  downshiftMin: 1950, // coasting downshift rpm
+  downshiftMax: 4450, // full-throttle kickdown rpm
+  shiftCut: 0.18,     // s of torque cut on D1..D4 upshifts
+  highShiftCut: { 5: 0.38, 6: 0.52, 7: 0.65 }, // heavy shift pause into 5, 6, 7
+  highShiftLag: { 5: 1.05, 6: 1.35, 7: 1.65 }, // pronounced post-shift spool/recovery lag (s)
+  shiftCooldown: 0.48,// s minimum after an upshift (prevents hunting)
   downshiftCooldown: 0.16, // PDK rapid sequential downshifts under braking
   blipTime: 0.12,     // s of rev-match throttle flare on downshift
   limiterCut: 0.07,   // s of fuel cut per limiter bounce
@@ -289,7 +289,7 @@ export function createEngineModel({ random = Math.random } = {}) {
     let lagMult = 1;
     if (st.shiftLagTimer > 0 && st.shiftLagTotal > 0) {
       const p = clamp(1 - st.shiftLagTimer / st.shiftLagTotal, 0, 1);
-      lagMult = 0.24 + 0.76 * (p * p * 0.4 + p * 0.6);
+      lagMult = 0.18 + 0.82 * (p * p * 0.55 + p * 0.45);
     }
     return ratio * curve * lagMult;
   }

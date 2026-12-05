@@ -195,6 +195,15 @@ export function createEngineSound(ctx, { volume = 0.6, random = Math.random } = 
   const scrapeGain = gain(0);
   scrapeSrc.connect(scrapeBp).connect(scrapeGain).connect(distance);
 
+  // Continuous tire-slip squeal when tires break traction in corners
+  const tireSrc = node(ctx.createBufferSource());
+  tireSrc.buffer = noise;
+  tireSrc.loop = true;
+  sources.push(tireSrc);
+  const tireBp = filter('bandpass', 1350, 4.2);
+  const tireGain = gain(0);
+  tireSrc.connect(tireBp).connect(tireGain).connect(distance);
+
   sources.forEach((s) => s.start());
   let lastCrashAt = -1;
 
@@ -419,9 +428,9 @@ export function createEngineSound(ctx, { volume = 0.6, random = Math.random } = 
 
     /**
      * @param s  engine snapshot from engineModel.update()
-     * @param o  { speedRatio, distance (camera→car), pan (−1..1), scrape (0..1) }
+     * @param o  { speedRatio, distance (camera→car), pan (−1..1), scrape (0..1), slip (0..1) }
      */
-    update(s, { speedRatio = 0, distance: dist = 8, pan = 0, scrape = 0 } = {}) {
+    update(s, { speedRatio = 0, distance: dist = 8, pan = 0, scrape = 0, slip = 0 } = {}) {
       if (ctx.state !== 'running') return;
 
       const rpm = Math.max(s.rpm, 1);
@@ -478,6 +487,11 @@ export function createEngineSound(ctx, { volume = 0.6, random = Math.random } = 
       const scr = clamp(scrape, 0, 1);
       set(scrapeBp.frequency, 850 + clamp(Math.abs(speedRatio), 0, 1) * 2300, 0.03);
       set(scrapeGain.gain, scr > 0.02 ? scr * 0.42 : 0, scr > 0.02 ? 0.02 : 0.05);
+
+      // Tire slip squeal in hard corners.
+      const sl = clamp(slip, 0, 1);
+      set(tireBp.frequency, 1150 + clamp(sp, 0, 1) * 750, 0.04);
+      set(tireGain.gain, sl > 0.12 ? (sl - 0.12) * 0.2 : 0, 0.04);
 
       // Space: quieter with distance, panned to where the car is on screen.
       set(distance.gain, clamp(1 / (1 + Math.max(0, dist - 7) * 0.07), 0.4, 1), 0.08);

@@ -50,27 +50,27 @@ const soundSupported = () =>
   typeof window !== 'undefined' && !!(window.AudioContext || window.webkitAudioContext);
 
 const idleApi = () => ({
-  setCarColor: () => {},
-  setCameraView: () => {},
-  focusFeature: () => {},
-  toggleTurntable: () => {},
-  setLightingMode: () => {},
-  takeScreenshot: () => {},
-  subscribeTelemetry: () => () => {},
-  setSoundEnabled: () => {},
+  setCarColor: () => { },
+  setCameraView: () => { },
+  focusFeature: () => { },
+  toggleTurntable: () => { },
+  setLightingMode: () => { },
+  takeScreenshot: () => { },
+  subscribeTelemetry: () => () => { },
+  setSoundEnabled: () => { },
   getSoundEnabled: () => readSoundPref(),
-  setRev: () => {},
-  setDriveInput: () => {},
+  setRev: () => { },
+  setDriveInput: () => { },
   soundSupported: soundSupported(),
-  toggleIndicator: () => {},
-  toggleHazard: () => {},
-  cycleLights: () => {},
-  setLights: () => {},
-  toggleDoor: () => {},
+  toggleIndicator: () => { },
+  toggleHazard: () => { },
+  cycleLights: () => { },
+  setLights: () => { },
+  toggleDoor: () => { },
   toggleBayDoor: () => true,
-  subscribeBayDoor: () => () => {},
-  resetCar: () => {},
-  subscribeElectrics: () => () => {},
+  subscribeBayDoor: () => () => { },
+  resetCar: () => { },
+  subscribeElectrics: () => () => { },
   getElectrics: () => null,
   cameraMode: 'intro',
 });
@@ -447,7 +447,7 @@ export default function useGarageScene(options = {}) {
       telemetryListeners.forEach((fn) => fn(t));
     }
 
-    function updateEngine(dt, keys, speedRatio, driving, scrape = 0) {
+    function updateEngine(dt, keys, speedRatio, driving, scrape = 0, slip = 0) {
       if (driving && !engine.running) engine.start();
       else if (!driving && engine.running) engine.stop();
 
@@ -473,6 +473,7 @@ export default function useGarageScene(options = {}) {
           distance: camera.position.distanceTo(car.rig.position),
           pan: projected.z < 1 ? projected.x : 0,
           scrape,
+          slip,
         });
       }
     }
@@ -510,12 +511,12 @@ export default function useGarageScene(options = {}) {
         if (driving && cameraRig.mode === 'driveIdle' && (input.active || uiActive)) cameraRig.startChase();
         const keys = driving
           ? {
-              forward: input.state.forward || uiDrive.forward,
-              back: input.state.back || uiDrive.back,
-              left: input.state.left || uiDrive.left,
-              right: input.state.right || uiDrive.right,
-              rev: input.state.rev,
-            }
+            forward: input.state.forward || uiDrive.forward,
+            back: input.state.back || uiDrive.back,
+            left: input.state.left || uiDrive.left,
+            right: input.state.right || uiDrive.right,
+            rev: input.state.rev,
+          }
           : NO_INPUT;
         // Rock uses last frame's engine state; the engine needs this frame's speed.
         const result = controller.update(dt, keys, engineState, { rock: !reducedMotion });
@@ -536,7 +537,7 @@ export default function useGarageScene(options = {}) {
           lights.followTarget(car.rig.position);
           renderer.shadowMap.needsUpdate = true;
         }
-        updateEngine(dt, keys, result.speedRatio, driving, col?.scrape ?? 0);
+        updateEngine(dt, keys, result.speedRatio, driving, col?.scrape ?? 0, result.slip ?? 0);
         const elec = electrics.update(dt, {
           driving,
           keys,

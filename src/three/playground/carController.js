@@ -111,16 +111,22 @@ const CONFIG = {
   maxReverse: 6.5,
   accel: 7.4,        // peak wheel acceleration in D1 (units/s²)
   reverseAccel: 5.5,
-  brake: 32,
+  brake: 28,         // threshold braking without instant stops from 180+ mph
   drag: 0.25,        // rolling resistance when coasting
-  aeroDrag: 0.00112, // strong high-speed aerodynamic drag (v²) above gear 4
-  maxSteer: 0.6,     // rad of wheel lock at standstill
-  highSpeedSteer: 0.65, // fraction of lock removed at top speed
+  aeroDrag: 0.00088, // high-speed aerodynamic drag (v²)
+  maxSteer: 0.58,    // rad of wheel lock at standstill
+  highSpeedSteer: 0.74, // sharper steering reduction at top speed
+  steerRateIn: 4.5,  // steering weight turning in (rad/s damp)
+  steerRateOut: 7.5, // steering self-centering rate
+  yawResponse: 7.2,  // chassis yaw inertia (lower = heavier turn-in / pendulum feel)
+  latGrip: 8.5,      // lateral tire grip stiffness (1/s)
+  maxLatAccel: 13.5, // peak lateral tire acceleration before sliding/understeering
+  cornerScrub: 0.045,// forward speed scrubbed when tires slide sideways
   pitchGain: 0.0014, // rad per unit/s²
-  rollGain: 0.0019,
-  maxPitch: 0.04,
-  maxRoll: 0.05,
-  spring: { stiffness: 70, damping: 9 },
+  rollGain: 0.0023,
+  maxPitch: 0.042,
+  maxRoll: 0.058,
+  spring: { stiffness: 70, damping: 8.2 },
   rockGain: 0.018,   // rad of body roll at full rev acceleration
   bounce: 0.35,      // fraction of speed kept (reversed) on impact
   wallMargin: 0.15,
@@ -134,9 +140,11 @@ export function createCarController(car, { bounds, obstacles = [], road = null }
 
   const st = {
     speed: 0,
+    latSpeed: 0,
     prevSpeed: 0,
     steer: 0,
     yawRate: 0,
+    slip: 0,
     pitch: { x: 0, v: 0 },
     roll: { x: 0, v: 0 },
   };
@@ -243,14 +251,20 @@ export function createCarController(car, { bounds, obstacles = [], road = null }
       }
     }
 
-    if (!hit || Math.abs(st.speed) < 0.05) return null;
+    if (!hit) return null;
     const yaw = rig.rotation.y;
-    const vx = -Math.sin(yaw) * st.speed;
-    const vz = -Math.cos(yaw) * st.speed;
+    const fx = -Math.sin(yaw);
+    const fz = -Math.cos(yaw);
+    const rx = Math.cos(yaw);
+    const rz = -Math.sin(yaw);
+    let vx = fx * st.speed + rx * st.latSpeed;
+    let vz = fz * st.speed + rz * st.latSpeed;
+    const totalSpeed = Math.hypot(vx, vz);
+    if (totalSpeed < 0.05) return null;
+
     const vn = vx * nx + vz * nz;
-    const absSpeed = Math.abs(st.speed);
-    const headOn = vn < 0 ? Math.min(1, Math.abs(vn) / (absSpeed + 1e-5)) : 0;
-    const speedNorm = absSpeed / CONFIG.maxSpeed;
+    const headOn = vn < 0 ? Math.min(1, Math.abs(vn) / (totalSpeed + 1e-5)) : 0;
+    const speedNorm = totalSpeed / CONFIG.maxSpeed;
     // Contact point on the perimeter facing into the obstacle (−nx, −nz).
     const x = p.x - nx * ex;
     const y = bounds.floorY + 0.48;
@@ -258,14 +272,28 @@ export function createCarController(car, { bounds, obstacles = [], road = null }
 
     if (headOn > 0.55) {
       const impact = clamp(speedNorm * headOn * 1.15, 0.04, 1);
-      st.speed = -st.speed * CONFIG.bounce;
+      // Reflect normal velocity and scrub tangential slip on hard hit
+      const bounceScale = -(1 + CONFIG.bounce) * vn;
+      vx = vx * 0.65 + nx * bounceScale;
+      vz = vz * 0.65 + nz * bounceScale;
+      st.speed = vx * fx + vz * fz;
+      st.latSpeed = vx * rx + vz * rz;
+      st.yawRate *= 0.4;
       st.pitch.v -= Math.sign(st.prevSpeed || 1) * impact * 1.05; // nose dips into the hit
-      st.roll.v += (nx * Math.cos(yaw) - nz * Math.sin(yaw)) * impact * 0.65;
+      st.roll.v += (nx * rx + nz * rz) * impact * 0.7;
       return { impact, scrape: 0, speedRatio: speedNorm, x, y, z, nx, nz, surface };
     }
-    // Glancing curb/guardrail brush: slide smoothly with sparks + scrape intensity.
-    const scrape = absSpeed > 0.8 ? clamp(speedNorm * (0.28 + 0.72 * Math.max(headOn, 0.2)), 0, 1) : 0;
-    st.speed *= 1 - 0.25 * headOn;
+    // Glancing curb/guardrail brush: remove inward velocity component, slide smoothly.
+    const scrape = totalSpeed > 0.8 ? clamp(speedNorm * (0.28 + 0.72 * Math.max(headOn, 0.2)), 0, 1) : 0;
+    if (vn < 0) {
+      vx -= nx * vn;
+      vz -= nz * vn;
+    }
+    const wallFriction = 1 - 0.22 * headOn;
+    vx *= wallFriction;
+    vz *= wallFriction;
+    st.speed = vx * fx + vz * fz;
+    st.latSpeed = vx * rx + vz * rz;
     const glanceImpact = Math.min(0.35, speedNorm * headOn * 0.4);
     if (scrape <= 0 && glanceImpact <= 0.02) return null;
     return { impact: glanceImpact, scrape, speedRatio: speedNorm, x, y, z, nx, nz, surface };
@@ -291,19 +319,54 @@ export function createCarController(car, { bounds, obstacles = [], road = null }
     }
     st.speed = clamp(st.speed, -CONFIG.maxReverse, CONFIG.maxSpeed);
 
-    // ── Steering ──────────────────────────────────────────────
+    // ── Steering + Tire Grip / Slip (understeer & oversteer) ──
     const speedRatio = Math.abs(st.speed) / CONFIG.maxSpeed;
-    const lock = CONFIG.maxSteer * (1 - CONFIG.highSpeedSteer * speedRatio);
+    const lock = CONFIG.maxSteer * (1 - CONFIG.highSpeedSteer * speedRatio ** 0.85);
     const steerInput = (input.left ? 1 : 0) - (input.right ? 1 : 0);
-    st.steer = damp(st.steer, steerInput * lock, steerInput ? 6 : 9, dt);
+    const steerRate = steerInput ? CONFIG.steerRateIn * (1 - 0.35 * speedRatio) : CONFIG.steerRateOut;
+    st.steer = damp(st.steer, steerInput * lock, steerRate, dt);
 
-    // ── Integrate ─────────────────────────────────────────────
-    st.yawRate = (st.speed * Math.tan(st.steer)) / wheelbase;
-    rig.rotation.y += st.yawRate * dt;
+    // Front grip rolls off at high speed and under hard braking (understeer)
+    const brakingAtSpeed = input.back && st.speed > 4 ? 1 : 0;
+    const frontGrip = clamp(1 - 0.38 * speedRatio - 0.25 * brakingAtSpeed, 0.35, 1);
+    const targetYaw = ((st.speed * Math.tan(st.steer)) / wheelbase) * frontGrip;
+    // Slight tail-out kick when snapping throttle or braking while turning
+    const oversteerBias =
+      st.speed > 3 && Math.abs(st.steer) > 0.08
+        ? Math.sign(st.steer) * (brakingAtSpeed * 0.22 + (input.forward && st.speed < 12 ? 0.16 : 0))
+        : 0;
+    st.yawRate = damp(st.yawRate, targetYaw + oversteerBias, CONFIG.yawResponse, dt);
+
+    const dYaw = st.yawRate * dt;
+    rig.rotation.y += dYaw;
+    const c = Math.cos(dYaw);
+    const s = Math.sin(dYaw);
+    // Rotate existing car velocity into the new heading frame (creates lateral slip)
+    const rotFwd = st.speed * c - st.latSpeed * s;
+    const rotLat = st.speed * s + st.latSpeed * c;
+    st.speed = rotFwd;
+
+    // Lateral tire friction fights sideways velocity, capped at traction limit
+    const rearGrip = clamp(1 - 0.34 * speedRatio - 0.24 * brakingAtSpeed, 0.38, 1);
+    const latDecay = Math.min(0.95, CONFIG.latGrip * rearGrip * dt);
+    const maxLatDv = CONFIG.maxLatAccel * rearGrip * dt;
+    const latResist = clamp(-rotLat * latDecay, -maxLatDv, maxLatDv);
+    st.latSpeed = Math.abs(rotLat + latResist) < 1e-4 ? 0 : rotLat + latResist;
+
+    // Sliding sideways scrubs forward speed so hard cornering fights high gears
+    const absLat = Math.abs(st.latSpeed);
+    if (absLat > 0.25 && Math.abs(st.speed) > 0.5) {
+      st.speed *= 1 - clamp(absLat * CONFIG.cornerScrub * dt, 0, 0.25);
+    }
+    st.slip =
+      Math.abs(st.speed) > 2.2
+        ? clamp((absLat - 0.35) / Math.max(2.5, Math.abs(st.speed) * 0.28), 0, 1)
+        : 0;
+
     const yaw = rig.rotation.y;
-    // Rig-local forward is −Z → world forward = (−sin yaw, 0, −cos yaw)
-    rig.position.x -= Math.sin(yaw) * st.speed * dt;
-    rig.position.z -= Math.cos(yaw) * st.speed * dt;
+    // Rig-local forward is −Z, right is +X
+    rig.position.x += (-Math.sin(yaw) * st.speed + Math.cos(yaw) * st.latSpeed) * dt;
+    rig.position.z += (-Math.cos(yaw) * st.speed - Math.sin(yaw) * st.latSpeed) * dt;
 
     const collision = resolveCollisions();
     const impact = collision ? collision.impact : 0;
@@ -311,7 +374,7 @@ export function createCarController(car, { bounds, obstacles = [], road = null }
     // ── Suspension (secondary motion) ─────────────────────────
     const safeDt = Math.max(dt, 1e-4);
     const aLong = clamp((st.speed - st.prevSpeed) / safeDt, -60, 60);
-    const aLat = st.speed * st.yawRate;
+    const aLat = st.speed * st.yawRate + absLat * Math.sign(st.latSpeed) * 1.4;
     st.prevSpeed = st.speed;
 
     // +pitch lifts the nose (squat under throttle, dive under braking).
@@ -333,13 +396,15 @@ export function createCarController(car, { bounds, obstacles = [], road = null }
     const settling =
       Math.abs(st.pitch.v) + Math.abs(st.roll.v) > 1e-3 ||
       Math.abs(st.pitch.x) + Math.abs(st.roll.x) > 1e-4 ||
-      Math.abs(st.steer) > 1e-4;
+      Math.abs(st.steer) > 1e-4 ||
+      absLat > 0.05;
 
     return {
       impact,
       collision,
+      slip: st.slip,
       speedRatio,
-      moving: st.speed !== 0 || settling,
+      moving: st.speed !== 0 || absLat > 0.02 || settling,
     };
   }
 
@@ -347,9 +412,11 @@ export function createCarController(car, { bounds, obstacles = [], road = null }
     rig.position.set(0, bounds.floorY, 0);
     rig.rotation.y = car.showroomYaw;
     st.speed = 0;
+    st.latSpeed = 0;
     st.prevSpeed = 0;
     st.steer = 0;
     st.yawRate = 0;
+    st.slip = 0;
     st.pitch.x = 0;
     st.pitch.v = 0;
     st.roll.x = 0;
