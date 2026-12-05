@@ -15,7 +15,7 @@ const ARC = 'M 17.4 72.6 A 32 32 0 1 0 62.6 72.6'; // large-arc=1, sweep=0
 const ARC_LEN = 151;
 const CX = 40, CY = 50; // arc / needle pivot centre
 
-const Gauge = ({ value, arcColor, needleAngle, topLabel, bottomLabel }) => (
+const Gauge = ({ value, arcColor, needleAngle, needleSpring, topLabel, bottomLabel }) => (
   <div className="flex flex-col items-center gap-0">
     <span className="font-mono text-[9px] text-white/30 uppercase tracking-widest mb-0.5">
       {topLabel}
@@ -68,7 +68,7 @@ const Gauge = ({ value, arcColor, needleAngle, topLabel, bottomLabel }) => (
         strokeLinecap="round"
         style={{ transformOrigin: `${CX}px ${CY}px` }}
         animate={{ rotate: needleAngle }}
-        transition={{ type: 'spring', stiffness: 180, damping: 22 }}
+        transition={needleSpring || { type: 'spring', stiffness: 180, damping: 22 }}
       />
       {/* Centre pivot cap */}
       <circle cx={CX} cy={CY} r="4" fill="white" />
@@ -80,22 +80,89 @@ const Gauge = ({ value, arcColor, needleAngle, topLabel, bottomLabel }) => (
   </div>
 );
 
-/* Subscribes to the scene's speed directly so only the HUD re-renders
-   while driving (not the whole Playground tree every frame). */
+const LIMITER = 8000;
+const REDLINE = 7500;
+// Shift lights: thresholds for each LED, the last ones are "shift now".
+const SHIFT_LEDS = [
+  { at: 5600, color: '#22c55e' },
+  { at: 6200, color: '#22c55e' },
+  { at: 6700, color: '#facc15' },
+  { at: 7100, color: '#facc15' },
+  { at: 7450, color: '#ef4444' },
+];
+
+const ShiftLights = ({ rpm }) => {
+  const flash = rpm >= 7800; // on the limiter: everything blinks
+  return (
+    <div className="flex gap-1 justify-center mb-1" aria-hidden="true">
+      {SHIFT_LEDS.map(({ at, color }) => {
+        const on = rpm >= at;
+        return (
+          <span
+            key={at}
+            className={`w-2 h-2 rounded-full transition-opacity duration-75 ${flash ? 'animate-pulse' : ''}`}
+            style={{
+              background: on ? (flash ? '#60a5fa' : color) : 'rgba(255,255,255,0.08)',
+              boxShadow: on ? `0 0 6px ${flash ? '#60a5fa' : color}` : 'none',
+            }}
+          />
+        );
+      })}
+    </div>
+  );
+};
+
+const SoundIcon = ({ on }) => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M11 5 6 9H2v6h4l5 4V5z" />
+    {on ? (
+      <>
+        <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+        <path d="M19 5a10 10 0 0 1 0 14" />
+      </>
+    ) : (
+      <>
+        <path d="m22 9-6 6" />
+        <path d="m16 9 6 6" />
+      </>
+    )}
+  </svg>
+);
+
+/* Subscribes to the scene's telemetry directly so only the HUD
+   re-renders while driving (not the whole Playground tree). The
+   tachometer reads the same engine the sound is made from, so the
+   needle drops on every gear change exactly when you hear it. */
 const PlaygroundHUD = ({ isLoaded, api }) => {
-  const [speedRatio, setSpeedRatio] = useState(0);
+  const [telemetry, setTelemetry] = useState({ speedRatio: 0, rpm: 0, gear: '–' });
+  const [soundOn, setSoundOn] = useState(() => api.current.getSoundEnabled());
+  const [revving, setRevving] = useState(false);
+  const soundSupported = api.current.soundSupported;
 
   useEffect(() => {
     if (!isLoaded) return undefined;
-    return api.current.subscribeSpeed(setSpeedRatio);
+    return api.current.subscribeTelemetry(setTelemetry);
   }, [api, isLoaded]);
 
-  const displayMph = Math.round(speedRatio * 188);
-  const rpmRatio   = Math.pow(speedRatio, 0.7);
-  const displayRpm = Math.round(rpmRatio * 8000);
+  // Never leave the throttle pinned if the HUD unmounts mid-rev.
+  useEffect(() => () => api.current.setRev(false), [api]);
 
+  const toggleSound = () => {
+    const next = !soundOn;
+    api.current.setSoundEnabled(next);
+    setSoundOn(next);
+  };
+  const rev = (on) => (e) => {
+    if (on) e.currentTarget.setPointerCapture?.(e.pointerId);
+    api.current.setRev(on);
+    setRevving(on);
+  };
+
+  const { speedRatio, rpm, gear } = telemetry;
+  const displayMph = Math.round(speedRatio * 188);
+  const rpmRatio = Math.min(1, rpm / LIMITER);
   const speedNeedle = -135 + speedRatio * 270;
-  const rpmNeedle   = -135 + rpmRatio   * 270;
+  const rpmNeedle = -135 + rpmRatio * 270;
 
   return (
     <AnimatePresence>
@@ -107,53 +174,98 @@ const PlaygroundHUD = ({ isLoaded, api }) => {
           transition={{ duration: 0.7, delay: 0.4, ease: [0.16, 1, 0.3, 1] }}
           className="absolute bottom-6 left-6 z-20 pointer-events-none select-none"
         >
-          {/* Glass card */}
-          <div className="bg-black/65 backdrop-blur-xl border border-white/10 rounded-2xl px-4 py-3 shadow-[0_10px_30px_rgba(0,0,0,0.6)] flex items-center gap-4">
+          <div className="flex items-end gap-3">
+            {/* Glass card */}
+            <div className="bg-black/65 backdrop-blur-xl border border-white/10 rounded-2xl px-4 py-3 shadow-[0_10px_30px_rgba(0,0,0,0.6)]">
+              <ShiftLights rpm={rpm} />
+              <div className="flex items-center gap-4">
+                {/* RPM */}
+                <Gauge
+                  value={rpmRatio}
+                  arcColor={rpm > REDLINE ? '#ff4444' : '#6c63ff'}
+                  needleAngle={rpmNeedle}
+                  needleSpring={{ type: 'spring', stiffness: 420, damping: 30 }}
+                  topLabel={`${(rpm / 1000).toFixed(1)}k`}
+                  bottomLabel="RPM"
+                />
 
-            {/* RPM */}
-            <Gauge
-              value={rpmRatio}
-              arcColor={rpmRatio > 0.85 ? '#ff4444' : '#6c63ff'}
-              needleAngle={rpmNeedle}
-              topLabel={`${(displayRpm / 1000).toFixed(1)}k`}
-              bottomLabel="RPM"
-            />
+                <div className="w-px self-stretch bg-white/10 flex-shrink-0" />
 
-            {/* Divider */}
-            <div className="w-px self-stretch bg-white/10 flex-shrink-0" />
+                {/* Digital readout + gear */}
+                <div className="flex flex-col items-center justify-center w-14">
+                  <span
+                    className="font-mono text-[11px] font-bold leading-none px-1.5 py-0.5 rounded border border-white/15 text-accent-secondary mb-1.5"
+                    aria-label={`Gear ${gear}`}
+                  >
+                    {gear}
+                  </span>
+                  <span className="font-mono text-4xl font-bold text-white leading-none tabular-nums">
+                    {displayMph}
+                  </span>
+                  <span className="font-mono text-[9px] text-white/40 uppercase tracking-[0.2em] mt-1">
+                    mph
+                  </span>
+                </div>
 
-            {/* Digital readout */}
-            <div className="flex flex-col items-center justify-center w-14">
-              <motion.span
-                className="font-mono text-4xl font-bold text-white leading-none tabular-nums"
-              >
-                {displayMph}
-              </motion.span>
-              <span className="font-mono text-[9px] text-white/40 uppercase tracking-[0.2em] mt-1">
-                mph
-              </span>
+                <div className="w-px self-stretch bg-white/10 flex-shrink-0" />
+
+                {/* Speed */}
+                <Gauge
+                  value={speedRatio}
+                  arcColor="#00d4ff"
+                  needleAngle={speedNeedle}
+                  topLabel={`${displayMph}`}
+                  bottomLabel="SPEED"
+                />
+              </div>
             </div>
 
-            {/* Divider */}
-            <div className="w-px self-stretch bg-white/10 flex-shrink-0" />
-
-            {/* Speed */}
-            <Gauge
-              value={speedRatio}
-              arcColor="#00d4ff"
-              needleAngle={speedNeedle}
-              topLabel={`${displayMph}`}
-              bottomLabel="SPEED"
-            />
+            {/* Engine controls */}
+            <div className="flex flex-col gap-2 pointer-events-auto">
+              {soundSupported && (
+                <button
+                  type="button"
+                  onClick={toggleSound}
+                  aria-pressed={soundOn}
+                  aria-label={soundOn ? 'Mute engine sound' : 'Unmute engine sound'}
+                  title={soundOn ? 'Mute engine' : 'Unmute engine'}
+                  className={`flex items-center justify-center w-11 h-11 rounded-xl border backdrop-blur-xl transition
+                    ${soundOn ? 'bg-black/65 border-white/15 text-white' : 'bg-black/40 border-white/10 text-white/40'}`}
+                >
+                  <SoundIcon on={soundOn} />
+                </button>
+              )}
+              <button
+                type="button"
+                onPointerDown={rev(true)}
+                onPointerUp={rev(false)}
+                onPointerCancel={rev(false)}
+                onLostPointerCapture={rev(false)}
+                onContextMenu={(e) => e.preventDefault()}
+                aria-pressed={revving}
+                aria-label="Hold to rev the engine (or hold Space)"
+                title="Hold to rev (Space)"
+                className={`w-11 h-11 rounded-xl border font-mono text-[10px] font-bold tracking-wider backdrop-blur-xl transition touch-none
+                  ${revving
+                    ? 'bg-red-500/80 border-red-300/60 text-white shadow-[0_0_18px_rgba(239,68,68,0.6)] scale-95'
+                    : 'bg-black/65 border-white/15 text-white/80 hover:text-white'}`}
+              >
+                REV
+              </button>
+            </div>
           </div>
 
           {/* Hint strip */}
-          <div className="mt-2 flex items-center gap-3 text-[10px] text-white/25 font-mono px-1">
-            <span>⌨ WASD / Arrows</span>
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-white/25 font-mono px-1">
+            <span>W / ↑ throttle</span>
             <span>·</span>
-            <span>🖱 Drag to orbit</span>
+            <span>S / ↓ brake · reverse</span>
             <span>·</span>
-            <span>Scroll to zoom</span>
+            <span>A D steer</span>
+            <span>·</span>
+            <span>SPACE rev</span>
+            <span className="hidden md:inline">·</span>
+            <span className="hidden md:inline">🖱 Drag to orbit</span>
           </div>
         </motion.div>
       )}

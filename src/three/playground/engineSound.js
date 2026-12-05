@@ -1,0 +1,352 @@
+import { clamp } from './math';
+
+/* ─────────────────────────────────────────────────────────────
+   Procedural flat-six engine sound (Web Audio). No samples:
+   nothing to download, no licensing, and it follows the engine
+   model exactly, gear shifts and limiter bounces included.
+
+   How it's built
+     The fundamental is the engine *cycle* (rpm / 120 Hz, one
+     cycle = two crank turns). Every other sound is a harmonic
+     of it, so the whole engine pitches as one instrument:
+       • exhaust  custom periodic wave: strong 6th harmonic (a
+                  flat-six fires 6× per cycle), a 3rd-harmonic
+                  howl, and small random harmonics for burble,
+                  through a soft-clip and a load-driven lowpass
+       • intake   the same harmonics shaped around an induction
+                  resonance; opens up with throttle
+       • combustion noise, amplitude-modulated at the firing rate
+       • idle lump: the whole engine pulses at the cycle rate when
+                  the revs are low, fading out as they rise
+       • gearbox whine, louder in reverse (straight-cut gears)
+       • starter motor while cranking
+       • overrun crackles / shift pops: short noise + thump bursts
+
+   Bus:  voices → distance → stereo pan → master → compressor
+   ───────────────────────────────────────────────────────────── */
+
+const HARMONICS = 40;
+const SMOOTH = 0.02; // s — time constant for parameter changes
+
+function seeded(seed) {
+  let s = seed;
+  return () => (s = (s * 16807) % 2147483647) / 2147483647;
+}
+
+function makeWave(ctx, amplitude, seed) {
+  const rnd = seeded(seed);
+  const real = new Float32Array(HARMONICS + 1);
+  const imag = new Float32Array(HARMONICS + 1);
+  for (let h = 1; h <= HARMONICS; h++) {
+    const a = amplitude(h, rnd);
+    const phase = rnd() * Math.PI * 2;
+    real[h] = a * Math.cos(phase);
+    imag[h] = a * Math.sin(phase);
+  }
+  return ctx.createPeriodicWave(real, imag);
+}
+
+const exhaustHarmonics = (h, rnd) => {
+  if (h % 6 === 0) return 1 / Math.pow(h / 6, 0.9); // firing frequency + overtones
+  if (h % 3 === 0) return 0.5 / (h / 3);            // bank-to-bank "howl"
+  return (0.05 + rnd() * 0.09) / Math.sqrt(h);      // cycle-to-cycle irregularity
+};
+
+const intakeHarmonics = (h, rnd) => {
+  const resonance = Math.exp(-((h - 18) ** 2) / 110);
+  if (h % 6 === 0) return 0.25 + 0.9 * resonance;
+  if (h % 3 === 0) return 0.1 + 0.4 * resonance;
+  return 0.03 * rnd();
+};
+
+function softClipCurve(k = 2.4, n = 1024) {
+  const curve = new Float32Array(n);
+  const norm = Math.tanh(k);
+  for (let i = 0; i < n; i++) {
+    const x = (i / (n - 1)) * 2 - 1;
+    curve[i] = Math.tanh(k * x) / norm;
+  }
+  return curve;
+}
+
+function noiseBuffer(ctx, seconds = 2) {
+  const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * seconds), ctx.sampleRate);
+  const data = buf.getChannelData(0);
+  const rnd = seeded(7);
+  for (let i = 0; i < data.length; i++) data[i] = rnd() * 2 - 1;
+  return buf;
+}
+
+export function createEngineSound(ctx, { volume = 0.6, random = Math.random } = {}) {
+  const nodes = [];
+  const sources = [];
+  const node = (n) => (nodes.push(n), n);
+  const gain = (value = 1) => {
+    const g = node(ctx.createGain());
+    g.gain.value = value;
+    return g;
+  };
+  const filter = (type, frequency, Q = 0.7) => {
+    const f = node(ctx.createBiquadFilter());
+    f.type = type;
+    f.frequency.value = frequency;
+    f.Q.value = Q;
+    return f;
+  };
+  const osc = (type, frequency) => {
+    const o = node(ctx.createOscillator());
+    if (type) o.type = type;
+    o.frequency.value = frequency;
+    sources.push(o);
+    return o;
+  };
+  const set = (param, value, tc = SMOOTH) => param.setTargetAtTime(value, ctx.currentTime, tc);
+
+  const noise = noiseBuffer(ctx);
+
+  // ── Output bus ──────────────────────────────────────────────
+  const compressor = node(ctx.createDynamicsCompressor());
+  compressor.threshold.value = -16;
+  compressor.knee.value = 10;
+  compressor.ratio.value = 4;
+  compressor.attack.value = 0.003;
+  compressor.release.value = 0.18;
+  compressor.connect(ctx.destination);
+
+  const master = gain(0);
+  master.connect(compressor);
+  const distance = gain(1);
+  const panner = ctx.createStereoPanner ? node(ctx.createStereoPanner()) : null;
+  if (panner) {
+    distance.connect(panner);
+    panner.connect(master);
+  } else {
+    distance.connect(master);
+  }
+
+  // ── Engine voices ───────────────────────────────────────────
+  const engineLevel = gain(0);
+  const lump = gain(1);
+  engineLevel.connect(lump);
+  lump.connect(distance);
+
+  // Exhaust
+  const exhaustOsc = osc(null, 10);
+  exhaustOsc.setPeriodicWave(makeWave(ctx, exhaustHarmonics, 1234));
+  const exhaustDrive = gain(0.5);
+  const shaper = node(ctx.createWaveShaper());
+  shaper.curve = softClipCurve();
+  shaper.oversample = '2x';
+  const exhaustTone = filter('lowpass', 300, 0.9);
+  const exhaustOut = gain(0.55);
+  exhaustOsc.connect(exhaustDrive).connect(shaper).connect(exhaustTone).connect(exhaustOut).connect(engineLevel);
+
+  // Intake howl
+  const intakeOsc = osc(null, 10);
+  intakeOsc.setPeriodicWave(makeWave(ctx, intakeHarmonics, 4321));
+  const intakeHp = filter('highpass', 220, 0.6);
+  const intakeOut = gain(0);
+  intakeOsc.connect(intakeHp).connect(intakeOut).connect(engineLevel);
+
+  // Combustion noise, pulsing at the firing rate
+  const noiseSrc = node(ctx.createBufferSource());
+  noiseSrc.buffer = noise;
+  noiseSrc.loop = true;
+  sources.push(noiseSrc);
+  const noiseBand = filter('bandpass', 900, 0.8);
+  const noiseAm = gain(0);
+  const noiseOut = gain(1);
+  noiseSrc.connect(noiseBand).connect(noiseAm).connect(noiseOut).connect(engineLevel);
+  const firingOsc = osc('sine', 45);
+  const firingDepth = gain(0);
+  firingOsc.connect(firingDepth).connect(noiseAm.gain);
+
+  // Idle lump: amplitude pulse at the cycle rate
+  const cycleOsc = osc('sine', 7.5);
+  const lumpDepth = gain(0);
+  cycleOsc.connect(lumpDepth).connect(lump.gain);
+
+  // ── Drivetrain / starter / pops ─────────────────────────────
+  const whineOsc = osc('sine', 300);
+  const whineOut = gain(0);
+  whineOsc.connect(whineOut).connect(distance);
+
+  const starterOsc = osc('sawtooth', 150);
+  const starterAm = gain(0.5);
+  const starterLfo = osc('sine', 9);
+  const starterLfoDepth = gain(0.45);
+  starterLfo.connect(starterLfoDepth).connect(starterAm.gain);
+  const starterTone = filter('lowpass', 900, 0.7);
+  const starterOut = gain(0);
+  starterOsc.connect(starterAm).connect(starterTone).connect(starterOut).connect(distance);
+
+  const popHp = filter('highpass', 180, 0.7);
+  const popBus = gain(0.9);
+  popBus.connect(popHp).connect(distance);
+
+  sources.forEach((s) => s.start());
+
+  function playPop(strength) {
+    const t = ctx.currentTime + 0.003;
+    const decay = 0.025 + 0.07 * strength;
+
+    // Crack: band-limited noise burst
+    const src = ctx.createBufferSource();
+    src.buffer = noise;
+    const band = ctx.createBiquadFilter();
+    band.type = 'bandpass';
+    band.frequency.value = 500 + random() * 1800;
+    band.Q.value = 0.9;
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0, t);
+    env.gain.linearRampToValueAtTime(0.9 * strength, t + 0.002);
+    env.gain.exponentialRampToValueAtTime(0.0005, t + decay);
+    src.connect(band).connect(env).connect(popBus);
+    src.start(t, random() * 1.5, decay + 0.05);
+
+    // Thump: the pressure wave in the pipe
+    const thump = ctx.createOscillator();
+    thump.frequency.setValueAtTime(90 + random() * 50, t);
+    thump.frequency.exponentialRampToValueAtTime(45, t + 0.07);
+    const thumpEnv = ctx.createGain();
+    thumpEnv.gain.setValueAtTime(0, t);
+    thumpEnv.gain.linearRampToValueAtTime(0.7 * strength, t + 0.003);
+    thumpEnv.gain.exponentialRampToValueAtTime(0.0005, t + 0.09);
+    thump.connect(thumpEnv).connect(popBus);
+    thump.start(t);
+    thump.stop(t + 0.12);
+
+    thump.onended = () => {
+      [src, band, env, thump, thumpEnv].forEach((n) => n.disconnect());
+    };
+  }
+
+  // ── Activity / visibility ───────────────────────────────────
+  let muted = false;
+  let active = false;
+  let suspendTimer = 0;
+
+  const wantRunning = () => active && !muted && !document.hidden;
+  function syncContext() {
+    clearTimeout(suspendTimer);
+    if (ctx.state === 'closed') return;
+    if (wantRunning()) {
+      if (ctx.state !== 'running') ctx.resume().catch(() => {});
+    } else {
+      // Let the fade finish, then stop burning CPU.
+      suspendTimer = setTimeout(() => {
+        if (!wantRunning() && ctx.state === 'running') ctx.suspend().catch(() => {});
+      }, 400);
+    }
+  }
+  const onVisibility = () => syncContext();
+  document.addEventListener('visibilitychange', onVisibility);
+
+  return {
+    context: ctx,
+
+    /** Call from a user gesture at least once so the browser allows audio. */
+    unlock() {
+      if (ctx.state !== 'running' && ctx.state !== 'closed') ctx.resume().catch(() => {});
+    },
+
+    setMuted(m) {
+      muted = m;
+      set(master.gain, muted ? 0 : volume, 0.06);
+      syncContext();
+    },
+
+    /** Engine running (or spinning down)? When false the context sleeps. */
+    setActive(a) {
+      if (a === active) return;
+      active = a;
+      syncContext();
+    },
+
+    /**
+     * @param s  engine snapshot from engineModel.update()
+     * @param o  { speedRatio, distance (camera→car), pan (−1..1) }
+     */
+    update(s, { speedRatio = 0, distance: dist = 8, pan = 0 } = {}) {
+      if (ctx.state !== 'running') return;
+
+      const rpm = Math.max(s.rpm, 1);
+      const fc = rpm / 120;
+      const n = s.rpmNorm;
+      const L = s.load;
+
+      set(exhaustOsc.frequency, fc, 0.012);
+      set(intakeOsc.frequency, fc, 0.012);
+      set(cycleOsc.frequency, fc, 0.012);
+      set(firingOsc.frequency, fc * 6, 0.012);
+
+      let level = 1;
+      if (s.phase === 'cranking') level = 0.35;
+      else if (s.phase === 'stopping') level = clamp(s.rpm / 700, 0, 1);
+      else if (s.phase === 'off') level = 0;
+      set(engineLevel.gain, level, 0.04);
+
+      // Exhaust: more drive and a brighter tone with load and revs.
+      set(exhaustDrive.gain, 0.45 + 0.65 * L);
+      set(exhaustTone.frequency, 140 + 650 * n + 2600 * L * (0.3 + 0.7 * n));
+      set(exhaustOut.gain, 0.5 + 0.2 * n);
+
+      // Intake opens up with the throttle.
+      set(intakeOut.gain, (0.03 + 0.42 * L) * (0.2 + 0.8 * n));
+
+      // Combustion noise.
+      const noiseLevel = (0.02 + 0.1 * L) * (0.3 + 0.7 * n);
+      set(noiseAm.gain, noiseLevel * 0.55);
+      set(firingDepth.gain, noiseLevel * 0.45);
+      set(noiseBand.frequency, 400 + 2600 * n);
+
+      // Idle lump fades out as revs rise.
+      const lumpAmt = 0.32 * (1 - n) ** 2;
+      set(lump.gain, 1 - lumpAmt);
+      set(lumpDepth.gain, lumpAmt);
+
+      // Gearbox whine (reverse is straight-cut and loud).
+      const sp = Math.abs(speedRatio);
+      const reverse = s.gear === 'R';
+      set(whineOsc.frequency, 220 + sp * (reverse ? 2600 : 1700));
+      set(whineOut.gain, 0.012 * sp + (reverse ? 0.05 * Math.min(1, sp * 5) : 0), 0.05);
+
+      // Starter motor.
+      set(starterOut.gain, s.phase === 'cranking' ? 0.2 : 0, s.phase === 'cranking' ? 0.02 : 0.05);
+
+      // Space: quieter with distance, panned to where the car is on screen.
+      set(distance.gain, clamp(1 / (1 + Math.max(0, dist - 7) * 0.07), 0.4, 1), 0.08);
+      if (panner) set(panner.pan, clamp(pan, -0.75, 0.75), 0.08);
+
+      for (const e of s.events) {
+        if (e.type === 'pop') playPop(e.strength);
+        else if (e.type === 'catch') playPop(0.45);
+      }
+    },
+
+    dispose() {
+      clearTimeout(suspendTimer);
+      document.removeEventListener('visibilitychange', onVisibility);
+      sources.forEach((s) => {
+        try {
+          s.stop();
+        } catch {
+          /* already stopped */
+        }
+      });
+      nodes.forEach((n) => n.disconnect());
+      if (ctx.state !== 'closed') ctx.close().catch(() => {});
+    },
+  };
+}
+
+/** Creates an AudioContext, or null where Web Audio is unavailable. */
+export function createAudioContext() {
+  const AC = typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext);
+  if (!AC) return null;
+  try {
+    return new AC({ latencyHint: 'interactive' });
+  } catch {
+    return null;
+  }
+}

@@ -1,8 +1,10 @@
 import { clamp, damp, stepSpring } from './math';
 
 /* ─────────────────────────────────────────────────────────────
-   Keyboard input. WASD + arrows.
+   Keyboard input. WASD + arrows, Space to rev.
    - Ignores keys while typing in form fields.
+   - Space is only taken while `captureSpace()` says so (driving),
+     so it still scrolls the page / presses buttons otherwise.
    - Releases everything on window blur / tab hide, so the car
      can't get stuck driving when keyup never arrives.
    ───────────────────────────────────────────────────────────── */
@@ -13,10 +15,10 @@ const KEY_MAP = {
   d: 'right', arrowright: 'right',
 };
 
-export const NO_INPUT = Object.freeze({ forward: false, back: false, left: false, right: false });
+export const NO_INPUT = Object.freeze({ forward: false, back: false, left: false, right: false, rev: false });
 
-export function createKeyboardInput() {
-  const state = { forward: false, back: false, left: false, right: false };
+export function createKeyboardInput({ captureSpace = () => false } = {}) {
+  const state = { forward: false, back: false, left: false, right: false, rev: false };
 
   const isTyping = (e) => {
     const el = e.target;
@@ -25,6 +27,17 @@ export function createKeyboardInput() {
 
   const handle = (down) => (e) => {
     if (isTyping(e) || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.code === 'Space' || e.key === ' ') {
+      if (!captureSpace()) {
+        state.rev = false;
+        return;
+      }
+      // Don't scroll, and don't "click" whichever button has focus.
+      e.preventDefault();
+      if (down && document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
+      state.rev = down;
+      return;
+    }
     const action = KEY_MAP[e.key.toLowerCase()];
     if (!action) return;
     state[action] = down;
@@ -32,7 +45,7 @@ export function createKeyboardInput() {
   };
 
   const reset = () => {
-    state.forward = state.back = state.left = state.right = false;
+    state.forward = state.back = state.left = state.right = state.rev = false;
   };
   const onDown = handle(true);
   const onUp = handle(false);
@@ -45,6 +58,7 @@ export function createKeyboardInput() {
 
   return {
     state,
+    /** Any driving key held (Space/rev doesn't move the car). */
     get active() {
       return state.forward || state.back || state.left || state.right;
     },
@@ -67,6 +81,8 @@ export function createKeyboardInput() {
    - Suspension: body pitch (squat/dive) and roll (lean out of
      corners) driven by real accelerations through under-damped
      springs, so the body settles with a small overshoot.
+   - Engine torque reaction: free-revving rocks the body sideways
+     (the crank spins one way, the chassis leans the other).
    - Wheels spin by distance/radius; front wheels steer.
    - Collision: oriented car footprint vs. walls and prop boxes,
      with a bounce, a suspension jolt and an impact value the
@@ -86,6 +102,7 @@ const CONFIG = {
   maxPitch: 0.04,
   maxRoll: 0.05,
   spring: { stiffness: 70, damping: 9 },
+  rockGain: 0.018,   // rad of body roll at full rev acceleration
   bounce: 0.35,      // fraction of speed kept (reversed) on impact
   wallMargin: 0.15,
 };
@@ -146,7 +163,8 @@ export function createCarController(car, { bounds, obstacles = [] }) {
     return impact;
   }
 
-  function update(dt, input) {
+  /** engine.rock: −1..1 rpm acceleration while free-revving. */
+  function update(dt, input, engine = null) {
     // ── Throttle / brake / drag ───────────────────────────────
     const throttle = (input.forward ? 1 : 0) - (input.back ? 1 : 0);
     if (throttle > 0) st.speed += (st.speed < 0 ? CONFIG.brake : CONFIG.accel) * dt;
@@ -182,7 +200,8 @@ export function createCarController(car, { bounds, obstacles = [] }) {
     // +pitch lifts the nose (squat under throttle, dive under braking).
     const pitchTarget = clamp(aLong * CONFIG.pitchGain, -CONFIG.maxPitch, CONFIG.maxPitch);
     // Body leans away from the turn: left turn → right side drops (−roll).
-    const rollTarget = clamp(-aLat * CONFIG.rollGain, -CONFIG.maxRoll, CONFIG.maxRoll);
+    const rock = (engine?.rock ?? 0) * CONFIG.rockGain;
+    const rollTarget = clamp(-aLat * CONFIG.rollGain + rock, -CONFIG.maxRoll, CONFIG.maxRoll);
     const { stiffness, damping } = CONFIG.spring;
     body.rotation.x = stepSpring(st.pitch, pitchTarget, stiffness, damping, dt);
     body.rotation.z = stepSpring(st.roll, rollTarget, stiffness, damping, dt);

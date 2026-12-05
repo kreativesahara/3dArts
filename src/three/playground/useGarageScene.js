@@ -10,6 +10,9 @@ import { createCamera, resizeCamera } from './createCamera';
 import { createCameraRig } from './cameraRig';
 import { createCarController, createKeyboardInput, NO_INPUT } from './carController';
 import { createPostProcessing } from './postprocessing';
+import { createEngineModel } from './engineModel';
+import { createAudioContext, createEngineSound } from './engineSound';
+import { createExhaustFx } from './exhaustFx';
 import { disposeObject } from './disposeObject';
 import { easeInOutSine, isMobileViewport, prefersReducedMotion } from './math';
 
@@ -23,10 +26,25 @@ import { easeInOutSine, isMobileViewport, prefersReducedMotion } from './math';
      onError({ kind: 'webgl' | 'load', message })
      onCameraModeChange(mode)
      reloadKey   change to tear down and rebuild (e.g. Retry)
+
+   Engine sound: the AudioContext is created inside the click that
+   enters Drive (browsers only allow audio after a user gesture);
+   the engine cranks once the car is ready and stops on leaving.
    ───────────────────────────────────────────────────────────── */
 
 const REVEAL_SECONDS = 4.2;
-const SPEED_EMIT_INTERVAL = 1 / 30;
+const TELEMETRY_INTERVAL = 1 / 30;
+const SOUND_KEY = 'garage-sound';
+
+const readSoundPref = () => {
+  try {
+    return localStorage.getItem(SOUND_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+};
+const soundSupported = () =>
+  typeof window !== 'undefined' && !!(window.AudioContext || window.webkitAudioContext);
 
 const idleApi = () => ({
   setCarColor: () => {},
@@ -35,7 +53,11 @@ const idleApi = () => ({
   toggleTurntable: () => {},
   setLightingMode: () => {},
   takeScreenshot: () => {},
-  subscribeSpeed: () => () => {},
+  subscribeTelemetry: () => () => {},
+  setSoundEnabled: () => {},
+  getSoundEnabled: () => readSoundPref(),
+  setRev: () => {},
+  soundSupported: soundSupported(),
   cameraMode: 'intro',
 });
 
@@ -113,10 +135,32 @@ export default function useGarageScene(options = {}) {
       reducedMotion,
       onModeChange: (mode) => {
         apiRef.current.cameraMode = mode;
+        // Entering Drive happens inside a click: the moment the
+        // browser will let us create / resume audio.
+        if (mode === 'driveIdle' || mode === 'chase') ensureAudio();
         emit('onCameraModeChange', mode);
       },
     });
-    const input = createKeyboardInput();
+    const input = createKeyboardInput({ captureSpace: () => cameraRig.isDriving });
+
+    // ── Engine + sound ────────────────────────────────────────
+    const engine = createEngineModel();
+    let engineState = null;
+    let audio = null;
+    let soundEnabled = readSoundPref();
+    let uiRev = false;
+    const projected = new THREE.Vector3();
+
+    function ensureAudio() {
+      if (!soundEnabled) return;
+      if (!audio) {
+        const ctx = createAudioContext();
+        if (!ctx) return;
+        audio = createEngineSound(ctx);
+        audio.setMuted(false);
+      }
+      audio.unlock();
+    }
 
     // ── Sizing (with a simple adaptive-resolution governor) ───
     let pixelRatio = Math.min(window.devicePixelRatio, isMobile ? 1.5 : 2);
@@ -138,9 +182,10 @@ export default function useGarageScene(options = {}) {
     let controller = null;
     const reveal = { t: 0, done: false };
     const paint = { from: new THREE.Color(), to: new THREE.Color(), now: new THREE.Color(), t: 1 };
-    const speedListeners = new Set();
-    let lastSpeedEmit = 0;
-    let lastSpeedValue = -1;
+    let exhaust = null;
+    const telemetryListeners = new Set();
+    let lastTelemetryEmit = 0;
+    const lastTelemetry = { speedRatio: -1, rpm: -1, gear: '' };
 
     // ── API for the UI ────────────────────────────────────────
     Object.assign(apiRef.current, {
@@ -178,10 +223,30 @@ export default function useGarageScene(options = {}) {
           setTimeout(() => URL.revokeObjectURL(url), 1000);
         }, 'image/png');
       },
-      subscribeSpeed(fn) {
-        speedListeners.add(fn);
-        return () => speedListeners.delete(fn);
+      /** fn({ speedRatio, rpm, gear }) at up to 30 Hz while values change. */
+      subscribeTelemetry(fn) {
+        telemetryListeners.add(fn);
+        return () => telemetryListeners.delete(fn);
       },
+      setSoundEnabled(on) {
+        soundEnabled = on;
+        try {
+          localStorage.setItem(SOUND_KEY, on ? 'on' : 'off');
+        } catch {
+          /* private mode */
+        }
+        if (on) ensureAudio(); // called from the toggle's click
+        audio?.setMuted(!on);
+      },
+      getSoundEnabled() {
+        return soundEnabled;
+      },
+      /** Hold-to-rev from the HUD button (Space does the same). */
+      setRev(on) {
+        uiRev = on;
+        if (on) ensureAudio();
+      },
+      soundSupported: soundSupported(),
     });
 
     // ── Load the car ──────────────────────────────────────────
@@ -205,6 +270,7 @@ export default function useGarageScene(options = {}) {
         car = loaded;
         controller = createCarController(car, { bounds: garage.bounds, obstacles: garage.obstacles });
         scene.add(car.rig);
+        exhaust = createExhaustFx(car, { scene, renderer, camera, maxParticles: isMobile ? 90 : 180 });
         lighting.setEnvTargets([...car.cleanMaterials, ...car.holoMaterials]);
         lights.followTarget(car.rig.position);
         renderer.shadowMap.needsUpdate = true;
@@ -240,13 +306,48 @@ export default function useGarageScene(options = {}) {
       }
     }
 
-    function emitSpeed(ratio, elapsed) {
-      if (speedListeners.size === 0) return;
-      const changed = Math.abs(ratio - lastSpeedValue) > 0.002 || (ratio === 0 && lastSpeedValue !== 0);
-      if (!changed || elapsed - lastSpeedEmit < SPEED_EMIT_INTERVAL) return;
-      lastSpeedEmit = elapsed;
-      lastSpeedValue = ratio;
-      speedListeners.forEach((fn) => fn(ratio));
+    function emitTelemetry(speedRatio, rpm, gear, elapsed) {
+      if (telemetryListeners.size === 0) return;
+      const last = lastTelemetry;
+      const changed =
+        Math.abs(speedRatio - last.speedRatio) > 0.002 ||
+        Math.abs(rpm - last.rpm) > 20 ||
+        gear !== last.gear ||
+        (speedRatio === 0 && last.speedRatio !== 0);
+      if (!changed || elapsed - lastTelemetryEmit < TELEMETRY_INTERVAL) return;
+      lastTelemetryEmit = elapsed;
+      Object.assign(last, { speedRatio, rpm, gear });
+      const t = { speedRatio, rpm, gear };
+      telemetryListeners.forEach((fn) => fn(t));
+    }
+
+    function updateEngine(dt, keys, speedRatio, driving) {
+      if (driving && !engine.running) engine.start();
+      else if (!driving && engine.running) engine.stop();
+
+      engineState = engine.update(dt, {
+        speed: controller.speed / controller.config.maxSpeed,
+        throttle: keys.forward,
+        brake: keys.back,
+        rev: driving && (keys.rev || uiRev),
+      });
+
+      for (const e of engineState.events) {
+        if (e.type === 'pop') exhaust.pop(e.strength);
+        else if (e.type === 'catch') exhaust.startPuff();
+        else if (e.type === 'limiter') cameraRig.addTrauma(0.12);
+      }
+      exhaust.update(dt, engineState);
+
+      if (audio) {
+        audio.setActive(engine.phase !== 'off');
+        projected.copy(car.rig.position).project(camera);
+        audio.update(engineState, {
+          speedRatio,
+          distance: camera.position.distanceTo(car.rig.position),
+          pan: projected.z < 1 ? projected.x : 0,
+        });
+      }
     }
 
     function frame() {
@@ -266,13 +367,16 @@ export default function useGarageScene(options = {}) {
 
         const driving = cameraRig.isDriving && reveal.done;
         if (driving && cameraRig.mode === 'driveIdle' && input.active) cameraRig.startChase();
-        const result = controller.update(dt, driving ? input.state : NO_INPUT);
+        const keys = driving ? input.state : NO_INPUT;
+        // Rock uses last frame's engine state; the engine needs this frame's speed.
+        const result = controller.update(dt, keys, reducedMotion ? null : engineState);
         if (result.impact > 0.05) cameraRig.addTrauma(0.25 + result.impact * 0.6);
         if (result.moving) {
           lights.followTarget(car.rig.position);
           renderer.shadowMap.needsUpdate = true;
         }
-        emitSpeed(result.speedRatio, elapsed);
+        updateEngine(dt, keys, result.speedRatio, driving);
+        emitTelemetry(result.speedRatio, engineState.rpm, engineState.gear, elapsed);
       }
 
       cameraRig.update(dt, car);
@@ -300,9 +404,11 @@ export default function useGarageScene(options = {}) {
       input.dispose();
       cameraRig.dispose();
       controls.dispose();
-      speedListeners.clear();
+      telemetryListeners.clear();
       apiRef.current = idleApi();
+      audio?.dispose();
 
+      exhaust?.dispose();
       if (car) {
         scene.remove(car.rig);
         car.dispose();
