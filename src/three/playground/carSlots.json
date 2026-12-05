@@ -605,9 +605,15 @@
     "versions": [
       {
         "id": "stock",
-        "label": "Factory Stock",
+        "label": "Factory Clear LED",
         "url": "/models/parts/headlamp_L/stock.glb",
-        "bytes": 548700
+        "bytes": 549120
+      },
+      {
+        "id": "gt_yellow",
+        "label": "GT Motorsport Yellow DRL",
+        "url": "/models/parts/headlamp_L/gt_yellow.glb",
+        "bytes": 549316
       }
     ]
   },
@@ -630,9 +636,15 @@
     "versions": [
       {
         "id": "stock",
-        "label": "Factory Stock",
+        "label": "Factory Clear LED",
         "url": "/models/parts/headlamp_R/stock.glb",
-        "bytes": 548228
+        "bytes": 548656
+      },
+      {
+        "id": "gt_yellow",
+        "label": "GT Motorsport Yellow DRL",
+        "url": "/models/parts/headlamp_R/gt_yellow.glb",
+        "bytes": 548848
       }
     ]
   },
@@ -655,9 +667,15 @@
     "versions": [
       {
         "id": "stock",
-        "label": "Factory Stock",
+        "label": "Factory Crimson LED",
         "url": "/models/parts/taillamp_L/stock.glb",
-        "bytes": 829320
+        "bytes": 830096
+      },
+      {
+        "id": "smoked_exclusive",
+        "label": "Exclusive Smoked Cluster",
+        "url": "/models/parts/taillamp_L/smoked_exclusive.glb",
+        "bytes": 830192
       }
     ]
   },
@@ -680,9 +698,15 @@
     "versions": [
       {
         "id": "stock",
-        "label": "Factory Stock",
+        "label": "Factory Crimson LED",
         "url": "/models/parts/taillamp_R/stock.glb",
-        "bytes": 847548
+        "bytes": 848336
+      },
+      {
+        "id": "smoked_exclusive",
+        "label": "Exclusive Smoked Cluster",
+        "url": "/models/parts/taillamp_R/smoked_exclusive.glb",
+        "bytes": 848420
       }
     ]
   },

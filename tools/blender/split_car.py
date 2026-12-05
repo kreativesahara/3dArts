@@ -592,6 +592,76 @@ def rematerial_clone(src_obj, name_suffix, role_map):
     return dup
 
 
+def copy_light_metadata_and_anchors(src_obj, dst_obj, wiring_override=None):
+    wiring_raw = src_obj.get("lamp_wiring")
+    if wiring_override:
+        dst_obj["lamp_wiring"] = json.dumps(wiring_override)
+    elif wiring_raw is not None:
+        dst_obj["lamp_wiring"] = wiring_raw
+    for ch in src_obj.children:
+        if ch.name.startswith("anchor_"):
+            ce = ch.copy()
+            ce.name = ch.name
+            ce.parent = dst_obj
+            ce.matrix_parent_inverse = Matrix.Identity(4)
+            ce.location = ch.location.copy()
+            bpy.context.scene.collection.objects.link(ce)
+
+
+def attach_light_wiring(parts, k):
+    for side in ("L", "R"):
+        side_label = "left" if side == "L" else "right"
+        head = parts.get(f"headlamp_{side}")
+        if head:
+            b_world = from_ref(ANCHORS[f"anchor_beam_{side}"], k)
+            b_local = b_world - head.location
+            e = bpy.data.objects.new("anchor_beam", None)
+            e.empty_display_type = "SPHERE"
+            e.empty_display_size = 0.04
+            e.parent = head
+            e.matrix_parent_inverse = Matrix.Identity(4)
+            e.location = b_local
+            bpy.context.scene.collection.objects.link(e)
+            head["lamp_wiring"] = json.dumps({
+                "unit": "headlamp",
+                "side": side_label,
+                "lamps": {
+                    "indicator": {"material": "lamp_indicator"},
+                    "drl": {"material": "lamp_drl"},
+                    "headlamp": {"material": "lamp_head", "color": [1.0, 0.94, 0.82]},
+                },
+                "anchors": {
+                    "beam": [round(b_local.x, 5), round(b_local.z, 5), round(-b_local.y, 5)],
+                },
+            })
+
+        tail = parts.get(f"taillamp_{side}")
+        if tail:
+            tail_anchors = {}
+            for key in ("glow_indicator", "glow_tail", "glow_reverse"):
+                a_world = from_ref(ANCHORS[f"anchor_{key}_{side}"], k)
+                a_local = a_world - tail.location
+                e = bpy.data.objects.new(f"anchor_{key}", None)
+                e.empty_display_type = "SPHERE"
+                e.empty_display_size = 0.04
+                e.parent = tail
+                e.matrix_parent_inverse = Matrix.Identity(4)
+                e.location = a_local
+                bpy.context.scene.collection.objects.link(e)
+                tail_anchors[key] = [round(a_local.x, 5), round(a_local.z, 5), round(-a_local.y, 5)]
+            tail["lamp_wiring"] = json.dumps({
+                "unit": "taillamp",
+                "side": side_label,
+                "lamps": {
+                    "rearIndicator": {"material": "lamp_indicator"},
+                    "tail": {"material": "lamp_tail"},
+                    "brake": {"material": "lamp_tail"},
+                    "reverse": {"material": "lamp_reverse"},
+                },
+                "anchors": tail_anchors,
+            })
+
+
 def build_variant_object(slot_id, stock_obj, variant_id):
     if variant_id == "carbon_aero" and slot_id == "front_bumper":
         # Convert front trim/chin accents to exposed carbon + subtle fitted aero splitter blade
@@ -647,6 +717,22 @@ def build_variant_object(slot_id, stock_obj, variant_id):
         grn = make_tint_material("caliper", "caliper_acid_green", (0.55, 0.92, 0.08), roughness=0.22, metallic=0.3)
         return rematerial_clone(stock_obj, "acid_green", {"caliper": grn})
 
+    if slot_id.startswith("headlamp_") and variant_id == "gt_yellow":
+        drl_y = make_tint_material("lamp_drl", "lamp_drl_yellow", (1.0, 0.78, 0.06), roughness=0.18, metallic=0.1)
+        dup = rematerial_clone(stock_obj, "gt_yellow", {"lamp_drl": drl_y, "chrome": "trim_gloss_black"})
+        wiring = json.loads(stock_obj["lamp_wiring"])
+        wiring["lamps"]["drl"] = {"material": "lamp_drl_yellow", "color": [1.0, 0.78, 0.06]}
+        wiring["beamColor"] = [1.0, 0.96, 0.78]
+        copy_light_metadata_and_anchors(stock_obj, dup, wiring_override=wiring)
+        return dup
+
+    if slot_id.startswith("taillamp_") and variant_id == "smoked_exclusive":
+        smoked = make_tint_material("lamp_lens", "lamp_lens_smoked", (0.05, 0.06, 0.08), roughness=0.12, metallic=0.1)
+        dup = rematerial_clone(stock_obj, "smoked_exclusive", {"lamp_lens": smoked, "metal_polished": "trim_gloss_black"})
+        wiring = json.loads(stock_obj["lamp_wiring"])
+        copy_light_metadata_and_anchors(stock_obj, dup, wiring_override=wiring)
+        return dup
+
     return None
 
 
@@ -659,6 +745,10 @@ SLOT_VARIANTS = {
     "side_intake_R": [("stock", "Carbon Scoop"), ("painted", "Body-Color Scoop")],
     "mirror_L": [("stock", "Carbon Cap"), ("painted", "Body-Color Cap")],
     "mirror_R": [("stock", "Carbon Cap"), ("painted", "Body-Color Cap")],
+    "headlamp_L": [("stock", "Factory Clear LED"), ("gt_yellow", "GT Motorsport Yellow DRL")],
+    "headlamp_R": [("stock", "Factory Clear LED"), ("gt_yellow", "GT Motorsport Yellow DRL")],
+    "taillamp_L": [("stock", "Factory Crimson LED"), ("smoked_exclusive", "Exclusive Smoked Cluster")],
+    "taillamp_R": [("stock", "Factory Crimson LED"), ("smoked_exclusive", "Exclusive Smoked Cluster")],
     "wheel_FL": [("stock", "Factory Silver"), ("satin_gold", "Satin Aurum Gold"), ("track_black", "Track Satin Black")],
     "wheel_FR": [("stock", "Factory Silver"), ("satin_gold", "Satin Aurum Gold"), ("track_black", "Track Satin Black")],
     "wheel_RL": [("stock", "Factory Silver"), ("satin_gold", "Satin Aurum Gold"), ("track_black", "Track Satin Black")],
@@ -670,13 +760,15 @@ SLOT_VARIANTS = {
 }
 
 
-def export_single_part(obj, filepath, export_name=None, compress=True):
+def export_single_part(obj, filepath, export_name=None, compress=True, include_anchor_children=False):
     os.makedirs(os.path.dirname(filepath), exist_ok=True)
     saved_name = obj.name
     saved_loc = obj.location.copy()
     saved_parent = obj.parent
     children = list(obj.children)
-    for c in children:
+    keep_children = [c for c in children if include_anchor_children and c.name.startswith("anchor_")]
+    detach_children = [c for c in children if c not in keep_children]
+    for c in detach_children:
         c.parent = None
     obj.parent = None
     obj.location = (0.0, 0.0, 0.0)
@@ -685,12 +777,14 @@ def export_single_part(obj, filepath, export_name=None, compress=True):
     bpy.context.view_layer.update()
     bpy.ops.object.select_all(action="DESELECT")
     obj.select_set(True)
+    for c in keep_children:
+        c.select_set(True)
     bpy.context.view_layer.objects.active = obj
     bpy.ops.export_scene.gltf(filepath=filepath, use_selection=True, **gltf_export_kwargs(compress))
     obj.name = saved_name
     obj.parent = saved_parent
     obj.location = saved_loc
-    for c in children:
+    for c in detach_children:
         c.parent = obj
     return os.path.getsize(filepath)
 
@@ -712,6 +806,7 @@ def export_slots(parts, parts_dir, manifest_path, url_prefix="/models/parts", co
             rel = obj.location
         mount = [round(rel.x, 5), round(rel.z, 5), round(-rel.y, 5)]
 
+        include_anchors = slot_id.startswith(("headlamp_", "taillamp_"))
         variants = SLOT_VARIANTS.get(slot_id, [("stock", "Factory Stock")])
         versions = []
         for var_id, var_label in variants:
@@ -720,13 +815,17 @@ def export_slots(parts, parts_dir, manifest_path, url_prefix="/models/parts", co
                 continue
             out_file = os.path.join(parts_dir, slot_id, f"{var_id}.glb").replace("\\", "/")
             if var_id == "stock":
-                size_bytes = export_single_part(obj, out_file, compress=compress)
+                size_bytes = export_single_part(obj, out_file, compress=compress, include_anchor_children=include_anchors)
             else:
                 v_obj = build_variant_object(slot_id, obj, var_id)
                 if v_obj is None:
                     continue
                 obj.name = f"_orig_{slot_id}"
-                size_bytes = export_single_part(v_obj, out_file, export_name=slot_id, compress=compress)
+                size_bytes = export_single_part(
+                    v_obj, out_file, export_name=slot_id, compress=compress, include_anchor_children=include_anchors
+                )
+                for ch in list(v_obj.children):
+                    bpy.data.objects.remove(ch, do_unlink=True)
                 bpy.data.objects.remove(v_obj, do_unlink=True)
                 obj.name = slot_id
             versions.append({
@@ -795,7 +894,12 @@ def main():
             m.parent = d
             m.matrix_parent_inverse = d.matrix_world.inverted()
 
-    for name, r in ANCHORS.items():
+    # Wire light units with their own local anchors & lamp_wiring metadata.
+    attach_light_wiring(parts, k)
+
+    # Keep only the car-level floor wash anchor at root (individual lamp anchors ride on headlamp_*/taillamp_*).
+    for name in ("anchor_rear_light",):
+        r = ANCHORS[name]
         e = bpy.data.objects.new(name, None)
         e.empty_display_type = "SPHERE"
         e.empty_display_size = 0.05

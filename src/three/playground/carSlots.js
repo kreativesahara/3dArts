@@ -18,6 +18,8 @@ export const CAR_SLOTS = slotsManifest;
 export const CUSTOMIZABLE_SLOTS = [
   { id: 'front_bumper', label: 'Front Bumper', slots: ['front_bumper'] },
   { id: 'wing', label: 'Rear Wing', slots: ['wing'] },
+  { id: 'headlamps', label: 'Headlamps', slots: ['headlamp_L', 'headlamp_R'] },
+  { id: 'taillamps', label: 'Taillamps', slots: ['taillamp_L', 'taillamp_R'] },
   { id: 'bonnet', label: 'Bonnet / Hood', slots: ['bonnet'] },
   { id: 'diffuser', label: 'Rear Diffuser', slots: ['diffuser'] },
   { id: 'side_intakes', label: 'Side Intakes', slots: ['side_intake_L', 'side_intake_R'] },

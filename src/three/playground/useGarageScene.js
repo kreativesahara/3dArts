@@ -17,6 +17,7 @@ import { createExhaustFx } from './exhaustFx';
 import { createCollisionFx } from './collisionFx';
 import { createCarElectrics, createElectricLights } from './carElectrics';
 import { loadSlotVersion } from './carSlots';
+import { exportObjectToGlbBuffer, triggerBlobDownload } from './exportPart';
 import { listStoredParts, parseUploadedPart } from './partStorage';
 import { disposeObject } from './disposeObject';
 import { clamp, easeInOutSine, isMobileViewport, prefersReducedMotion } from './math';
@@ -78,6 +79,9 @@ const idleApi = () => ({
   setSlotVersion: async () => false,
   previewStoragePart: async () => false,
   mountUploadedPart: async () => false,
+  exportSlotPart: async () => null,
+  exportFullCar: async () => null,
+  exportStoredPart: () => 0,
   refreshStorageRack: async () => { },
   clearStoragePreview: () => { },
   subscribeElectrics: () => () => { },
@@ -365,6 +369,9 @@ export default function useGarageScene(options = {}) {
         if (!car) return false;
         const ok = await car.selectSlotVersion(slotId, versionId, { onProgress });
         if (ok && !signal.aborted) {
+          if (slotId.startsWith('headlamp_') || slotId.startsWith('taillamp_')) {
+            electrics?.rewire?.();
+          }
           if (reveal.done) lighting.setEnvTargets(car.cleanMaterials);
           renderer.shadowMap.needsUpdate = true;
         }
@@ -387,6 +394,27 @@ export default function useGarageScene(options = {}) {
         return true;
       },
       refreshStorageRack,
+      async exportSlotPart(slotId) {
+        if (!car?.exportPartGlb) return null;
+        const res = await car.exportPartGlb(slotId);
+        if (!res) return null;
+        const verTag = String(res.versionId || 'custom').replace(/[^a-z0-9_-]+/gi, '-');
+        const fileName = `${slotId}-${verTag}.glb`;
+        const bytes = triggerBlobDownload(res.buffer, fileName);
+        return { fileName, bytes };
+      },
+      async exportFullCar() {
+        if (!car) return null;
+        const buf = await (car.exportCarBuildGlb ? car.exportCarBuildGlb() : exportObjectToGlbBuffer(car.rig));
+        const fileName = 'porsche-gt4-custom.glb';
+        const bytes = triggerBlobDownload(buf, fileName);
+        return { fileName, bytes };
+      },
+      exportStoredPart(item) {
+        if (!item?.buffer) return 0;
+        const fileName = item.fileName || `${item.slotId || 'part'}-${item.name || 'custom'}.glb`;
+        return triggerBlobDownload(item.buffer, fileName.endsWith('.glb') ? fileName : `${fileName}.glb`);
+      },
       async mountUploadedPart({ id, slotId, buffer, autoFit = true, fileName }) {
         if (!car || !buffer || !slotId) return false;
         const parsed = await parseUploadedPart(buffer, { slotId, autoFit, fileName });
@@ -394,6 +422,9 @@ export default function useGarageScene(options = {}) {
         const ok = car.swapPart(slotId, parsed.node);
         if (ok) {
           car.setSlotVersionLabel?.(slotId, `custom:${id}`);
+          if (slotId.startsWith('headlamp_') || slotId.startsWith('taillamp_')) {
+            electrics?.rewire?.();
+          }
           if (reveal.done) lighting.setEnvTargets(car.cleanMaterials);
           renderer.shadowMap.needsUpdate = true;
         }

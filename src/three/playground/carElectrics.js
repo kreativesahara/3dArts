@@ -106,34 +106,22 @@ function lamp(material) {
 }
 
 export function createCarElectrics(car, sources, { reducedMotion = false, onSound, onChange } = {}) {
-  const { lamps, lampAnchors, body, doors: rigDoors } = car;
+  const { body, doors: rigDoors } = car;
   const sides = ['left', 'right'];
 
-  // ── Lamp segments ───────────────────────────────────────────
-  const seg = (group) => Object.fromEntries(sides.map((s) => [s, (lamps[group]?.[s] ?? []).map(lamp)]));
-  const front = seg('indicator');
-  const rearInd = seg('rearIndicator');
-  const tail = seg('tail');
-  const reverseSeg = seg('reverse');
-  const drl = lamps.drl.map(lamp);
-  const lens = lamps.headlamp.map(lamp);
-  [...drl, ...lens].forEach((l) => l.color.copy(l.material.emissive));
-  for (const l of lens) l.material.emissive.copy(LAMP_WHITE);
+  // ── Lamp segments & dynamically wired anchors ───────────────
+  let front;
+  let rearInd;
+  let tail;
+  let brakeSeg;
+  let reverseSeg;
+  let drl;
+  let lens;
 
-  // ── Light sources onto the car ──────────────────────────────
-  const scale = car.size.length / 7.5;
-  sources.beams.forEach((beam, i) => {
-    const p = lampAnchors.headlamps[i];
-    beam.position.copy(p);
-    body.add(beam);
-    body.add(beam.target);
-  });
-  sources.rear.position.copy(lampAnchors.rear);
-  body.add(sources.rear);
-  // Rear glow cards (depth-tested, so the body hides them from the front).
   const glowTex = glowTexture();
   const GLOW_GAIN = 0.32; // card brightness per unit of lamp level
-  const card = (pos, size) => {
+  const scale = car.size.length / 7.5;
+  const makeCard = (size) => {
     const material = new THREE.SpriteMaterial({
       map: glowTex,
       color: new THREE.Color(0, 0, 0),
@@ -143,34 +131,74 @@ export function createCarElectrics(car, sources, { reducedMotion = false, onSoun
       fog: false,
     });
     const sprite = new THREE.Sprite(material);
-    sprite.position.copy(pos);
     sprite.scale.setScalar(size * scale);
     sprite.visible = false;
     sprite.renderOrder = 12;
     body.add(sprite);
     return { sprite, material, level: 0 };
   };
-  const rl = lampAnchors.rearLamps;
   const cards = Object.fromEntries(
-    sides.map((side, i) => [
+    sides.map((side) => [
       side,
-      { indicator: card(rl.indicator[i], 0.45), tail: card(rl.tail[i], 0.5), reverse: card(rl.reverse[i], 0.45) },
+      { indicator: makeCard(0.45), tail: makeCard(0.5), reverse: makeCard(0.45) },
     ])
   );
+
+  // Mount real light sources to car.body; positions are updated by rewire().
+  sources.beams.forEach((beam) => {
+    body.add(beam);
+    body.add(beam.target);
+  });
+  body.add(sources.rear);
+
+  const aimBeams = (high) => {
+    const anchors = car.lampAnchors;
+    sources.beams.forEach((beam, i) => {
+      const p = anchors.headlamps[i];
+      // Low beam dips onto the floor; high beam reaches further.
+      beam.target.position.set(p.x * 1.4, high ? 0.6 * scale : -1.4 * scale, p.z - (high ? 16 : 9) * scale);
+    });
+  };
+
+  function rewire(isHigh = false) {
+    const { lamps, lampAnchors } = car;
+    const seg = (group) => Object.fromEntries(sides.map((s) => [s, (lamps[group]?.[s] ?? []).map(lamp)]));
+    front = seg('indicator');
+    rearInd = seg('rearIndicator');
+    tail = seg('tail');
+    brakeSeg = seg('brake');
+    reverseSeg = seg('reverse');
+    drl = (lamps.drl ?? []).map(lamp);
+    lens = (lamps.headlamp ?? []).map(lamp);
+    [...drl, ...lens].forEach((l) => l.color.copy(l.material.emissive));
+    for (const l of lens) {
+      if (l.color.r + l.color.g + l.color.b < 0.05) l.color.copy(LAMP_WHITE);
+      l.material.emissive.copy(l.color);
+    }
+
+    sources.beams.forEach((beam, i) => {
+      const p = lampAnchors.headlamps[i];
+      if (p) beam.position.copy(p);
+      beam.color.copy(lampAnchors.beamColors?.[i] || BEAM_COLOR);
+    });
+    if (lampAnchors.rear) sources.rear.position.copy(lampAnchors.rear);
+    aimBeams(isHigh);
+
+    const rl = lampAnchors.rearLamps;
+    sides.forEach((side, i) => {
+      if (rl?.indicator?.[i]) cards[side].indicator.sprite.position.copy(rl.indicator[i]);
+      if (rl?.tail?.[i]) cards[side].tail.sprite.position.copy(rl.tail[i]);
+      if (rl?.reverse?.[i]) cards[side].reverse.sprite.position.copy(rl.reverse[i]);
+    });
+  }
+
+  rewire(false);
+
   const driveCard = (c, color, level, f) => {
     c.level += (level - c.level) * f;
     c.material.color.copy(color).multiplyScalar(c.level * GLOW_GAIN);
     c.sprite.visible = c.level > 0.02;
   };
-
-  const aimBeams = (high) => {
-    sources.beams.forEach((beam, i) => {
-      const p = lampAnchors.headlamps[i];
-      // Low beam dips onto the floor; high beam reaches further.
-      beam.target.position.set(p.x * 1.4, high ? 0.6 * scale : -1.4 * scale, p.z - (high ? 16 : 9) * scale);
-    });
-  };
-  aimBeams(false);
 
   // ── Doors ───────────────────────────────────────────────────
   const doors = Object.fromEntries(
@@ -324,6 +352,7 @@ export function createCarElectrics(car, sources, { reducedMotion = false, onSoun
         flash ? drive(l, AMBER, LEVEL.indicator) : drive(l, RED, st.brake ? LEVEL.brake : tailLevel)
       );
       tail[side].forEach((l) => drive(l, RED, st.brake ? LEVEL.brake : tailLevel));
+      brakeSeg[side].forEach((l) => drive(l, RED, st.brake ? LEVEL.brake : 0));
       reverseSeg[side].forEach((l) =>
         st.reverse ? drive(l, WHITE, LEVEL.reverse) : drive(l, RED, st.brake ? LEVEL.brake : tailLevel)
       );
@@ -334,7 +363,7 @@ export function createCarElectrics(car, sources, { reducedMotion = false, onSoun
     }
     drl.forEach((l) => drive(l, l.color, lightsOn ? LEVEL.drl : 0));
     const lensLevel = st.lights === 'high' ? LEVEL.lensHigh : st.lights === 'low' ? LEVEL.lensLow : 0;
-    lens.forEach((l) => drive(l, LAMP_WHITE, lensLevel, kHalogen));
+    lens.forEach((l) => drive(l, l.color, lensLevel, kHalogen));
 
     const beamTarget = st.lights === 'high' ? LEVEL.beamHigh : st.lights === 'low' ? LEVEL.beamLow : 0;
     for (const beam of sources.beams) {
@@ -383,5 +412,12 @@ export function createCarElectrics(car, sources, { reducedMotion = false, onSoun
   }
 
   notify();
-  return { ...controls, update, get state() { return snapshot(); } };
+  return {
+    ...controls,
+    update,
+    rewire: () => rewire(st.lights === 'high'),
+    get state() {
+      return snapshot();
+    },
+  };
 }

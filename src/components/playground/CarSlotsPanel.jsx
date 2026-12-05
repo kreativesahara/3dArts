@@ -18,6 +18,8 @@ const formatBytes = (bytes) => {
 const UPLOADABLE_SLOTS = Object.values(CAR_SLOTS).map((s) => ({ id: s.id, label: s.label }));
 
 const BUILTIN_STORAGE_CATALOG = [
+  { slotId: 'headlamp_L', equipSlots: ['headlamp_L', 'headlamp_R'], versionId: 'gt_yellow', title: 'GT Yellow DRL Headlamps' },
+  { slotId: 'taillamp_L', equipSlots: ['taillamp_L', 'taillamp_R'], versionId: 'smoked_exclusive', title: 'Smoked Exclusive Taillamps' },
   { slotId: 'wing', equipSlots: ['wing'], versionId: 'track_high', title: 'Track High-Mount Wing' },
   { slotId: 'front_bumper', equipSlots: ['front_bumper'], versionId: 'carbon_aero', title: 'Carbon Aero Bumper' },
   { slotId: 'bonnet', equipSlots: ['bonnet'], versionId: 'painted', title: 'Body-Color Hood' },
@@ -180,6 +182,51 @@ const CarSlotsPanel = ({ api, isLoaded }) => {
     setStatusMsg(`Inspecting "${item.name}" in Storage Bay`);
   };
 
+  const handleExportActiveSlot = async () => {
+    if (loading) return;
+    setErrorMsg('');
+    setStatusMsg('');
+    setLoading({ label: `export:${primarySlot.id}`, loaded: 50, total: 100 });
+    try {
+      const targetIds = group.slots;
+      let lastRes = null;
+      for (let i = 0; i < targetIds.length; i++) {
+        const res = await api.current?.exportSlotPart?.(targetIds[i]);
+        if (res) lastRes = res;
+        setLoading({ label: `export:${primarySlot.id}`, loaded: i + 1, total: targetIds.length });
+      }
+      if (lastRes) {
+        setStatusMsg(
+          targetIds.length > 1
+            ? `Exported ${targetIds.length} ${group.label} .GLB files`
+            : `Exported ${lastRes.fileName} (${formatBytes(lastRes.bytes)})`
+        );
+      } else {
+        setErrorMsg('No mounted 3D mesh in this slot to export.');
+      }
+    } catch {
+      setErrorMsg('Failed to export slot as .GLB.');
+    } finally {
+      setLoading(null);
+    }
+  };
+
+  const handleExportFullCar = async () => {
+    if (loading) return;
+    setErrorMsg('');
+    setStatusMsg('');
+    setLoading({ label: 'export:car', loaded: 50, total: 100 });
+    try {
+      const res = await api.current?.exportFullCar?.();
+      if (res) setStatusMsg(`Exported ${res.fileName} (${formatBytes(res.bytes)})`);
+      else setErrorMsg('Car model unavailable to export.');
+    } catch {
+      setErrorMsg('Failed to export full build.');
+    } finally {
+      setLoading(null);
+    }
+  };
+
   const handleDeleteCustom = async (id) => {
     await deleteStoredPart(id);
     setStoredParts((prev) => prev.filter((p) => p.id !== id));
@@ -310,20 +357,52 @@ const CarSlotsPanel = ({ api, isLoaded }) => {
                         </span>
                       </button>
                       {ver.url && (
-                        <button
-                          type="button"
-                          disabled={!!loading}
-                          onClick={() => previewBuiltIn(primarySlot.id, ver.id, ver.label)}
-                          title="Inspect in Storage Bay"
-                          aria-label={`View ${ver.label} in Storage Bay`}
-                          className="px-2 py-2 rounded-xl border border-white/10 bg-black/40 text-white/60 hover:text-cyan-200 hover:border-cyan-400/40 text-[10px] font-mono transition"
-                        >
-                          BAY
-                        </button>
+                        <>
+                          <a
+                            href={ver.url}
+                            download={`${primarySlot.id}-${ver.id}.glb`}
+                            title="Download stock/variant .GLB file"
+                            aria-label={`Download ${ver.label} GLB`}
+                            className="px-2 py-2 rounded-xl border border-white/10 bg-black/40 text-white/60 hover:text-white hover:border-white/30 text-[10px] font-mono transition"
+                          >
+                            ↓
+                          </a>
+                          <button
+                            type="button"
+                            disabled={!!loading}
+                            onClick={() => previewBuiltIn(primarySlot.id, ver.id, ver.label)}
+                            title="Inspect in Storage Bay"
+                            aria-label={`View ${ver.label} in Storage Bay`}
+                            className="px-2 py-2 rounded-xl border border-white/10 bg-black/40 text-white/60 hover:text-cyan-200 hover:border-cyan-400/40 text-[10px] font-mono transition"
+                          >
+                            BAY
+                          </button>
+                        </>
                       )}
                     </div>
                   );
                 })}
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-white/10">
+                <button
+                  type="button"
+                  disabled={!!loading}
+                  onClick={handleExportActiveSlot}
+                  title="Export currently mounted slot geometry & paint as .GLB"
+                  className="py-1.5 px-2 rounded-xl border border-white/15 bg-white/10 text-white hover:bg-white hover:text-black font-mono text-[10px] font-semibold transition disabled:opacity-50"
+                >
+                  Export Slot .GLB
+                </button>
+                <button
+                  type="button"
+                  disabled={!!loading}
+                  onClick={handleExportFullCar}
+                  title="Export entire custom car build as .GLB"
+                  className="py-1.5 px-2 rounded-xl border border-cyan-400/35 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25 font-mono text-[10px] font-semibold transition disabled:opacity-50"
+                >
+                  Export Car .GLB
+                </button>
               </div>
             </>
           )}
@@ -432,6 +511,16 @@ const CarSlotsPanel = ({ api, isLoaded }) => {
                               className="px-1.5 py-0.5 rounded border border-white/15 bg-white/10 text-white hover:bg-white hover:text-black"
                             >
                               {mounted ? 'Mounted' : 'Mount'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const b = api.current?.exportStoredPart?.(item);
+                                if (b) setStatusMsg(`Exported "${item.name}.glb"`);
+                              }}
+                              className="px-1.5 py-0.5 rounded border border-white/15 text-white/75 hover:text-white"
+                            >
+                              GLB
                             </button>
                             <button
                               type="button"

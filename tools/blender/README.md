@@ -42,11 +42,12 @@ blender -b --factory-startup --python tools/blender/split_car.py -- \
 | `wheel_FL`, `wheel_FR`, `wheel_RL`, `wheel_RR` | Hub center | Tyre, rim, brake disc (spins around local `X`) |
 | `caliper_FL`, `caliper_FR`, `caliper_RL`, `caliper_RR` | Hub center | Mounted to `WheelSteer_*` (steers without spinning) |
 
-## Anchors (`9` empties)
+## Self-Wired Light Units & Anchors
 
-- `anchor_beam_L`, `anchor_beam_R` — spotlight emitters just ahead of the nose
-- `anchor_rear_light` — rear brake/reverse floor wash emitter
-- `anchor_glow_indicator_L/R`, `anchor_glow_tail_L/R`, `anchor_glow_reverse_L/R` — lens positions for additive glow cards
+- Each `headlamp_L` / `headlamp_R` object carries its own child empty `anchor_beam` plus a `lamp_wiring` custom property (`extras.lamp_wiring`) declaring which material/mesh drives `indicator`, `drl`, and `headlamp` (plus optional `color` and `beamColor`), and its local emitter coordinates.
+- Each `taillamp_L` / `taillamp_R` object carries its own child empties (`anchor_glow_indicator`, `anchor_glow_tail`, `anchor_glow_reverse`) plus `lamp_wiring` mapping `rearIndicator`, `tail`, `brake`, and `reverse`.
+- `anchor_rear_light` stays at car root for the rear bumper/floor brake and reverse light wash.
+- When any light part is swapped at runtime (`selectSlotVersion` / `mountUploadedPart`), `carParts.js` reads the new unit's `lamp_wiring` + child anchors and `carElectrics.rewire()` moves the beams, glow cards, and active emissive channels automatically.
 
 ## Role-Named Materials (`23` materials)
 

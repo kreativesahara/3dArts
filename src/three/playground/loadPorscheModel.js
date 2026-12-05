@@ -4,8 +4,9 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { CAR_MODEL_URL, loadModelBuffer } from './modelCache';
 import { createHologram } from './hologram';
 import { disposeObject } from './disposeObject';
-import { readCarParts, WHEEL_TAGS } from './carParts';
+import { collectCarLighting, readCarParts, WHEEL_TAGS } from './carParts';
 import { CAR_SLOTS, loadSlotVersion } from './carSlots';
+import { exportObjectToGlbBuffer } from './exportPart';
 
 /* ─────────────────────────────────────────────────────────────
    Loads the Porsche GLB and rigs it for animation:
@@ -118,7 +119,7 @@ export default async function loadPorscheModel({ renderer, scene, camera, floorY
 
   // ── Named parts: doors, per-side lamp materials, anchors (before
   //    materials are cloned, so the lamp copies join both sets) ───
-  const parts = readCarParts(model);
+  const parts = readCarParts(model, body);
 
   // ── Materials: one hologram clone per *unique* material ──────
   // Cloning per mesh (as before) broke sharing: Body_Color is used
@@ -237,6 +238,11 @@ export default async function loadPorscheModel({ renderer, scene, camera, floorY
       // Slot cleared (e.g. aero wing delete); keep any nested parts on model if needed.
       savedChildren.forEach((child) => model.add(child));
       parts.parts[name] = null;
+      if (name.startsWith('headlamp_') || name.startsWith('taillamp_')) {
+        const wiring = collectCarLighting(parts.parts, model, body);
+        carResult.lamps = wiring.lights;
+        carResult.lampAnchors = wiring.anchors;
+      }
       return true;
     }
 
@@ -253,6 +259,15 @@ export default async function loadPorscheModel({ renderer, scene, camera, floorY
     savedChildren.forEach((child) => replacement.add(child));
     targetParent.add(replacement);
     parts.parts[name] = replacement;
+
+    // Re-read per-unit lamp wiring & anchors BEFORE hologram wrapping so
+    // cloned indicator/DRL/brake/reverse materials join both material sets.
+    const isLightUnit = name.startsWith('headlamp_') || name.startsWith('taillamp_');
+    if (isLightUnit) {
+      const wiring = collectCarLighting(parts.parts, model, body);
+      carResult.lamps = wiring.lights;
+      carResult.lampAnchors = wiring.anchors;
+    }
 
     const activeColor = paintMaterials[0]?.color?.clone() || null;
     const activeEnv = holoFor.keys().next().value?.envMapIntensity;
@@ -291,6 +306,20 @@ export default async function loadPorscheModel({ renderer, scene, camera, floorY
     return true;
   }
 
+  async function exportPartGlb(slotId) {
+    const target = parts.parts[slotId];
+    if (!target) return null;
+    const buffer = await exportObjectToGlbBuffer(target, {
+      singlePartName: slotId,
+      normalizeScale: modelScale,
+    });
+    return { buffer, slotId, versionId: slotVersions[slotId] || 'stock' };
+  }
+
+  async function exportCarBuildGlb() {
+    return exportObjectToGlbBuffer(model, { normalizeScale: modelScale });
+  }
+
   /** Downloads (on demand) and mounts a specific version for `slotId`. */
   async function selectSlotVersion(slotId, versionId, { onProgress } = {}) {
     if (!CAR_SLOTS[slotId]) return false;
@@ -301,7 +330,7 @@ export default async function loadPorscheModel({ renderer, scene, camera, floorY
     return ok;
   }
 
-  return {
+  const carResult = {
     rig,
     body,
     wheels,
@@ -313,6 +342,8 @@ export default async function loadPorscheModel({ renderer, scene, camera, floorY
       if (slotId in slotVersions) slotVersions[slotId] = versionId;
     },
     selectSlotVersion,
+    exportPartGlb,
+    exportCarBuildGlb,
     swapPart,
     doors: parts.doors,
     /** Clean lamp materials by role and side (see carParts.js). */
@@ -346,4 +377,5 @@ export default async function loadPorscheModel({ renderer, scene, camera, floorY
       disposeObject(rig, holoDisposed ? [] : [...holoFor.values()]);
     },
   };
+  return carResult;
 }
