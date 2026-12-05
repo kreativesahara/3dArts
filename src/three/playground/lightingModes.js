@@ -39,6 +39,15 @@ export const LIGHT_MODES = {
     env: 1.1, bloom: 0.15, tubeGlow: 1.3,
     bg: 0x141420, fogDensity: 0.022, pulse: 0,
   },
+  studio: {
+    ambient: 0.95, hemi: 0.95, key: 1.35,
+    fill: 38, fillColor: 0xf4f6f9,
+    rim: 34, rimColor: 0xeaf0f8,
+    accent: 0, cyan: 0, tubes: 22,
+    spotCenter: 65, spotOuter: 55,
+    env: 1.35, bloom: 0.08, tubeGlow: 0.9,
+    bg: 0x242730, fogDensity: 0.008, pulse: 0,
+  },
 };
 
 const NUMERIC_KEYS = [

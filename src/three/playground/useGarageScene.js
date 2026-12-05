@@ -16,9 +16,11 @@ import { createAudioContext, createEngineSound } from './engineSound';
 import { createExhaustFx } from './exhaustFx';
 import { createCollisionFx } from './collisionFx';
 import { createCarElectrics, createElectricLights } from './carElectrics';
-import { CAR_SLOTS, computeBuildStats, loadSlotVersion, readSavedBuild, writeSavedBuild } from './carSlots';
+import { CAR_SLOTS, CUSTOMIZABLE_SLOTS, computeBuildStats, loadSlotVersion, readSavedBuild, writeSavedBuild } from './carSlots';
 import { exportObjectToGlbBuffer, triggerBlobDownload } from './exportPart';
 import { FULL_CAR_SLOT_ID, listStoredParts, parseCarSignLines, parseUploadedPart } from './partStorage';
+import { createPartHighlight } from './partHighlight';
+import { BODY_WRAP_STYLES, FINISH_MAP, createPaintSystem } from './paintFinishes';
 import { disposeObject } from './disposeObject';
 import { clamp, easeInOutSine, isMobileViewport, prefersReducedMotion } from './math';
 
@@ -52,24 +54,32 @@ const readSoundPref = () => {
 const soundSupported = () =>
   typeof window !== 'undefined' && !!(window.AudioContext || window.webkitAudioContext);
 
-const PAINT_FINISHES = {
-  gloss: { metalness: 0.14, roughness: 0.16, clearcoat: 1.0, clearcoatRoughness: 0.06 },
-  metallic: { metalness: 0.62, roughness: 0.22, clearcoat: 0.9, clearcoatRoughness: 0.12 },
-  satin: { metalness: 0.34, roughness: 0.44, clearcoat: 0.12, clearcoatRoughness: 0.42 },
-};
+const PICKABLE_SLOTS = new Set([
+  ...CUSTOMIZABLE_SLOTS.flatMap((g) => g.slots),
+  'door_L',
+  'door_R',
+  'rear_bumper',
+  'rear_hatch',
+  'plate_front',
+  'plate_rear',
+]);
 
 const idleApi = () => ({
   setCarColor: () => { },
   getCarColor: () => null,
   setCarFinish: () => { },
   getCarFinish: () => 'gloss',
+  setWrapStyle: () => { },
+  getWrapStyle: () => 'stripes',
+  setPlatformMode: () => { },
+  getPlatformMode: () => 'off',
   setPlateText: () => { },
   getPlateText: () => 'GT4 RS',
   setCameraView: () => { },
   focusFeature: () => { },
   focusSlot: () => { },
   setAutoFrame: () => { },
-  getBuildState: () => ({ paintHex: null, finish: 'gloss', plateText: 'GT4 RS', carId: null, carName: 'Porsche 911 GT4 RS', slots: {} }),
+  getBuildState: () => ({ paintHex: null, finish: 'gloss', wrapStyle: 'stripes', platformMode: 'off', plateText: 'GT4 RS', carId: null, carName: 'Porsche 911 GT4 RS', slots: {} }),
   applyBuildState: async () => false,
   toggleTurntable: () => { },
   setLightingMode: () => { },
@@ -177,6 +187,8 @@ export default function useGarageScene(options = {}) {
     const post = createPostProcessing(renderer, scene, camera, { msaa: isMobile ? 0 : 2 });
     const lighting = createLightingDirector({ lights, scene, bloomPass: post.bloom, garage });
     lighting.setMode('neon', { instant: true });
+    const partHighlight = createPartHighlight(scene);
+    const paintSystem = createPaintSystem();
 
     const cameraRig = createCameraRig({
       camera,
@@ -240,6 +252,9 @@ export default function useGarageScene(options = {}) {
     const reveal = { t: 0, done: false };
     const paint = { from: new THREE.Color(), to: new THREE.Color(), now: new THREE.Color(), t: 1 };
     let paintFinish = 'gloss';
+    let wrapStyle = 'stripes';
+    let platformMode = 'off';
+    let lastElevation = 0;
     let plateText = 'GT4 RS';
     let customPaintHex = null;
     let mountedCarId = null;
@@ -259,6 +274,8 @@ export default function useGarageScene(options = {}) {
       writeSavedBuild({
         paintHex: customPaintHex,
         finish: paintFinish,
+        wrapStyle,
+        platformMode,
         plateText,
         carId: mountedCarId,
         carName: mountedCarName,
@@ -266,17 +283,9 @@ export default function useGarageScene(options = {}) {
       });
     }
 
-    function applyPaintFinish(mode = paintFinish) {
-      const cfg = PAINT_FINISHES[mode] || PAINT_FINISHES.gloss;
+    function applyPaintFinish(mode = paintFinish, wrap = wrapStyle) {
       if (!car) return;
-      car.paintMaterials.forEach((m) => {
-        if (!m.isMeshStandardMaterial) return;
-        m.metalness = cfg.metalness;
-        m.roughness = cfg.roughness;
-        if ('clearcoat' in m) m.clearcoat = cfg.clearcoat;
-        if ('clearcoatRoughness' in m) m.clearcoatRoughness = cfg.clearcoatRoughness;
-        m.needsUpdate = true;
-      });
+      paintSystem.applyFinish(car.paintMaterials, mode, wrap, car);
     }
 
     function applyPlateTexture(text) {
@@ -393,12 +402,30 @@ export default function useGarageScene(options = {}) {
         return car?.paintMaterials[0]?.color.getHex() ?? null;
       },
       setCarFinish(mode, { persist = true } = {}) {
-        if (!PAINT_FINISHES[mode]) return;
+        if (!FINISH_MAP[mode]) return;
         paintFinish = mode;
-        applyPaintFinish(mode);
+        applyPaintFinish(mode, wrapStyle);
         if (persist) persistCurrentBuild();
       },
       getCarFinish: () => paintFinish,
+      setWrapStyle(style, { persist = true } = {}) {
+        if (!BODY_WRAP_STYLES.some((s) => s.id === style)) return;
+        wrapStyle = style;
+        if (paintFinish !== 'wrap') paintFinish = 'wrap';
+        applyPaintFinish('wrap', wrapStyle);
+        if (persist) persistCurrentBuild();
+      },
+      getWrapStyle: () => wrapStyle,
+      setPlatformMode(mode = 'off', { persist = true, instant = false } = {}) {
+        platformMode = mode === 'plinth' || mode === 'lift' ? mode : 'off';
+        garage.setPlatformMode(platformMode, { instant });
+        if (car && Math.hypot(car.rig.position.x, car.rig.position.z) < 0.8) {
+          car.rig.position.y = garage.bounds.floorY + garage.getCarElevation();
+          renderer.shadowMap.needsUpdate = true;
+        }
+        if (persist) persistCurrentBuild();
+      },
+      getPlatformMode: () => platformMode,
       setPlateText(text, { persist = true } = {}) {
         applyPlateTexture(text);
         if (persist) persistCurrentBuild();
@@ -410,54 +437,30 @@ export default function useGarageScene(options = {}) {
       getBuildState: () => ({
         paintHex: customPaintHex,
         finish: paintFinish,
+        wrapStyle,
+        platformMode,
         plateText,
         carId: mountedCarId,
         carName: mountedCarName,
         slots: car ? car.getSlotVersions() : {},
       }),
       focusSlot(slotId) {
-        const slot = CAR_SLOTS[slotId];
-        if (!car || !slot?.mount) return;
-        const ms = car.modelScale || car.size.length / 4.45;
-        let mx = slot.mount[0];
-        let my = slot.mount[1];
-        let mz = slot.mount[2];
-        if (slot.parent && CAR_SLOTS[slot.parent]?.mount) {
-          const pm = CAR_SLOTS[slot.parent].mount;
-          mx += pm[0];
-          my += pm[1];
-          mz += pm[2];
+        if (!car) return;
+        if (!cameraRig.setSlotView(slotId, car)) {
+          cameraRig.setView('front', car);
         }
-        // glTF (X right, Y up, Z rear) → showroom (+Z front, +X right)
-        const lx = -mx * ms;
-        const ly = garage.bounds.floorY + my * ms + 0.12;
-        const lz = -mz * ms;
-
-        let dx = 0;
-        let dy = 0.85;
-        let dz = 2.8;
-        if (slotId.startsWith('wheel_') || slotId.startsWith('caliper_') || slotId.startsWith('door_') || slotId.startsWith('mirror_') || slotId.startsWith('side_intake_')) {
-          dx = (lx >= 0 ? 1 : -1) * 3.1;
-          dy = 0.65;
-          dz = lz >= 0 ? 1.1 : -1.1;
-        } else if (mz > 0.5) {
-          // Rear part (showroom -Z)
-          dx = 1.4;
-          dy = 1.15;
-          dz = -3.1;
-        } else {
-          // Front part (showroom +Z)
-          dx = -1.35;
-          dy = 1.0;
-          dz = 3.1;
-        }
-        cameraRig.focus([lx + dx, Math.max(garage.bounds.floorY + 0.35, ly + dy), lz + dz], [lx, ly, lz], car);
       },
       setCameraView(name) {
         if (name === 'drive') {
+          partHighlight.clear();
+          emit('onSlotHover', null);
+          canvas.style.cursor = '';
           if (car && !reveal.done) {
             reveal.t = 1;
             updateReveal(0, clock.elapsedTime);
+          }
+          if (platformMode !== 'off') {
+            apiRef.current.setPlatformMode('off', { persist: false, instant: true });
           }
           garage.setBayDoorOpen(true);
           bayDoorListeners.forEach((fn) => fn(true));
@@ -714,8 +717,14 @@ export default function useGarageScene(options = {}) {
         if (build.paintHex !== undefined && build.paintHex !== null) {
           apiRef.current.setCarColor(build.paintHex, { persist: false });
         }
+        if (build.wrapStyle) {
+          wrapStyle = build.wrapStyle;
+        }
         if (build.finish) {
           apiRef.current.setCarFinish(build.finish, { persist: false });
+        }
+        if (build.platformMode) {
+          apiRef.current.setPlatformMode(build.platformMode, { persist: false, instant: true });
         }
         if (build.plateText) {
           apiRef.current.setPlateText(build.plateText, { persist: false });
@@ -841,10 +850,73 @@ export default function useGarageScene(options = {}) {
       garage.setStorageRackItems(entries);
     }
 
-    // Raycast click on 3D storage shelf items to inspect them on the pedestal.
+    // Raycast hover highlight & click-to-pick on 3D storage shelf items and car parts.
     const raycaster = new THREE.Raycaster();
     const pointerNdc = new THREE.Vector2();
     let downPt = null;
+    let lastHoveredSlot = null;
+
+    const clearHover = () => {
+      partHighlight.clear();
+      if (canvas.style.cursor) canvas.style.cursor = '';
+      if (lastHoveredSlot !== null) {
+        lastHoveredSlot = null;
+        emit('onSlotHover', null);
+      }
+    };
+
+    const setHoverSlot = (node, slotId) => {
+      partHighlight.setTarget(node);
+      canvas.style.cursor = node ? 'pointer' : '';
+      if (lastHoveredSlot !== slotId) {
+        lastHoveredSlot = slotId;
+        emit('onSlotHover', slotId);
+      }
+    };
+
+    const updatePointerNdc = (e) => {
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return false;
+      pointerNdc.set(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1
+      );
+      return true;
+    };
+
+    const onCanvasPointerMove = (e) => {
+      if (!car || !reveal.done || cameraRig.isDriving || e.buttons !== 0) {
+        clearHover();
+        return;
+      }
+      if (!updatePointerNdc(e)) return;
+      raycaster.setFromCamera(pointerNdc, camera);
+
+      if (garage.storageRackGroup) {
+        const rackHits = raycaster.intersectObjects(garage.storageRackGroup.children, true);
+        if (rackHits.length) {
+          partHighlight.clear();
+          canvas.style.cursor = 'pointer';
+          if (lastHoveredSlot !== null) {
+            lastHoveredSlot = null;
+            emit('onSlotHover', null);
+          }
+          return;
+        }
+      }
+
+      const carHits = raycaster.intersectObjects(car.rig.children, true);
+      if (carHits.length) {
+        let cur = carHits[0].object;
+        while (cur && cur !== car.rig && !PICKABLE_SLOTS.has(cur.name)) cur = cur.parent;
+        if (cur && PICKABLE_SLOTS.has(cur.name)) {
+          setHoverSlot(cur, cur.name);
+          return;
+        }
+      }
+      clearHover();
+    };
+
     const onCanvasPointerDown = (e) => {
       downPt = { x: e.clientX, y: e.clientY };
     };
@@ -853,12 +925,7 @@ export default function useGarageScene(options = {}) {
       const dist = Math.hypot(e.clientX - downPt.x, e.clientY - downPt.y);
       downPt = null;
       if (dist > 6 || cameraRig.isDriving) return;
-      const rect = canvas.getBoundingClientRect();
-      if (!rect.width || !rect.height) return;
-      pointerNdc.set(
-        ((e.clientX - rect.left) / rect.width) * 2 - 1,
-        -((e.clientY - rect.top) / rect.height) * 2 + 1
-      );
+      if (!updatePointerNdc(e)) return;
       raycaster.setFromCamera(pointerNdc, camera);
       const rackHits = raycaster.intersectObjects(garage.storageRackGroup.children, true);
       if (rackHits.length) {
@@ -890,13 +957,16 @@ export default function useGarageScene(options = {}) {
       const carHits = raycaster.intersectObjects(car.rig.children, true);
       if (carHits.length) {
         let cur = carHits[0].object;
-        while (cur && cur !== car.rig && !CAR_SLOTS[cur.name]) cur = cur.parent;
-        if (cur && CAR_SLOTS[cur.name]) {
+        while (cur && cur !== car.rig && !PICKABLE_SLOTS.has(cur.name)) cur = cur.parent;
+        if (cur && PICKABLE_SLOTS.has(cur.name)) {
+          setHoverSlot(cur, cur.name);
           emit('onSlotPick', cur.name);
           if (autoFrame) apiRef.current.focusSlot(cur.name);
         }
       }
     };
+    canvas.addEventListener('pointermove', onCanvasPointerMove);
+    canvas.addEventListener('pointerleave', clearHover);
     canvas.addEventListener('pointerdown', onCanvasPointerDown);
     canvas.addEventListener('pointerup', onCanvasPointerUp);
 
@@ -1085,10 +1155,22 @@ export default function useGarageScene(options = {}) {
       aerodrome.update(dt, elapsed);
       garage.updateBayDoor(dt);
       garage.updateStorage(dt);
+      garage.updatePlatform(dt, platformMode === 'plinth' && cameraRig.mode === 'turntable' ? 0.25 : 0);
       lighting.update(dt, elapsed);
 
       if (car) {
         updateReveal(dt, elapsed);
+        const elev = garage.getCarElevation();
+        if (!cameraRig.isDriving && Math.hypot(car.rig.position.x, car.rig.position.z) < 0.8) {
+          car.rig.position.y = garage.bounds.floorY + elev;
+          if (Math.abs(elev - lastElevation) > 1e-4) {
+            lastElevation = elev;
+            lights.followTarget(car.rig.position);
+            renderer.shadowMap.needsUpdate = true;
+          }
+        }
+        paintSystem.updateCarMatrix(car);
+        partHighlight.sync(elapsed);
 
         const outsideZ = clamp((car.rig.position.z - 8) / 10, 0, 1);
         const outsideX = clamp((Math.abs(car.rig.position.x) - 9) / 6, 0, 1);
@@ -1170,8 +1252,12 @@ export default function useGarageScene(options = {}) {
     // ── Teardown ──────────────────────────────────────────────
     return () => {
       signal.aborted = true;
+      canvas.removeEventListener('pointermove', onCanvasPointerMove);
+      canvas.removeEventListener('pointerleave', clearHover);
       canvas.removeEventListener('pointerdown', onCanvasPointerDown);
       canvas.removeEventListener('pointerup', onCanvasPointerUp);
+      partHighlight.dispose();
+      paintSystem.dispose();
       renderer.setAnimationLoop(null);
       resizeObserver.disconnect();
       input.dispose();

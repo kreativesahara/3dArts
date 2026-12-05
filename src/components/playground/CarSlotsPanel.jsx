@@ -165,6 +165,8 @@ const CarSlotsPanel = ({ api, isLoaded, externalSlotPick = null, restoredBuild =
       const target = {
         paintHex: preset.paintHex ?? api.current?.getCarColor?.(),
         finish: preset.finish,
+        wrapStyle: preset.wrapStyle || api.current?.getWrapStyle?.() || 'stripes',
+        platformMode: api.current?.getPlatformMode?.() || 'off',
         plateText: api.current?.getPlateText?.() || 'GT4 RS',
         carId: preset.id === 'stock' ? null : mountedCarId,
         slots: preset.slots,

@@ -709,6 +709,97 @@ export default function buildGarage(scene) {
     if (!disposed) drawExtSign();
   });
 
+  // ── Under-Car Turntable Plinth & Hydraulic Scissor Lift ─────
+  const platformGroup = new THREE.Group();
+  platformGroup.name = 'GaragePlatform';
+  platformGroup.position.set(0, floorY, 0);
+  platformGroup.visible = false;
+  scene.add(platformGroup);
+  assets.push(platformGroup);
+
+  const plinthGroup = new THREE.Group();
+  const deckMat = new THREE.MeshStandardMaterial({ color: 0x1a1d26, roughness: 0.42, metalness: 0.65 });
+  const rimSteelMat = new THREE.MeshStandardMaterial({ color: 0x3b4254, roughness: 0.28, metalness: 0.85 });
+  const platformLedMat = new THREE.MeshStandardMaterial({
+    color: 0xd8ecff,
+    emissive: 0x7dd3fc,
+    emissiveIntensity: 0.85,
+    roughness: 0.25,
+  });
+
+  const plinthDisc = new THREE.Mesh(new THREE.CylinderGeometry(4.05, 4.25, 0.06, 56), deckMat);
+  plinthDisc.position.y = 0.03;
+  plinthDisc.receiveShadow = true;
+  plinthGroup.add(plinthDisc);
+
+  const plinthBezel = new THREE.Mesh(new THREE.TorusGeometry(4.12, 0.02, 8, 64), platformLedMat);
+  plinthBezel.rotation.x = Math.PI / 2;
+  plinthBezel.position.y = 0.055;
+  plinthGroup.add(plinthBezel);
+
+  // Subtle radial index markers so platter rotation reads clearly
+  const markerGeo = new THREE.BoxGeometry(0.06, 0.01, 0.45);
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const mk = new THREE.Mesh(markerGeo, rimSteelMat);
+    mk.position.set(Math.sin(a) * 3.7, 0.062, Math.cos(a) * 3.7);
+    mk.rotation.y = a;
+    plinthGroup.add(mk);
+  }
+  platformGroup.add(plinthGroup);
+
+  // Hydraulic scissor-arm wheel lift
+  const liftGroup = new THREE.Group();
+  liftGroup.visible = false;
+  const liftRunwayGroup = new THREE.Group();
+  const runwayGeo = new THREE.BoxGeometry(1.12, 0.055, 6.2);
+  for (const sx of [-1.28, 1.28]) {
+    const rw = new THREE.Mesh(runwayGeo, rimSteelMat);
+    rw.position.set(sx, 0.03, 0);
+    rw.castShadow = true;
+    rw.receiveShadow = true;
+    liftRunwayGroup.add(rw);
+  }
+  const crossDeck = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.04, 1.35), deckMat);
+  crossDeck.position.set(0, 0.02, 0);
+  liftRunwayGroup.add(crossDeck);
+  liftGroup.add(liftRunwayGroup);
+
+  const liftArmPairs = [];
+  const strutGeo = new THREE.BoxGeometry(0.1, 0.07, 1.45);
+  for (const sx of [-1.15, 1.15]) {
+    for (const dir of [-1, 1]) {
+      const arm = new THREE.Mesh(strutGeo, rimSteelMat);
+      arm.castShadow = true;
+      liftGroup.add(arm);
+      liftArmPairs.push({ arm, sx, dir });
+    }
+  }
+  platformGroup.add(liftGroup);
+
+  let platformMode = 'off'; // 'off' | 'plinth' | 'lift'
+  let liftTarget = 0;
+  let liftProgress = 0;
+  const LIFT_MAX_Y = 0.56;
+  const PLINTH_Y = 0.06;
+
+  function syncPlatformGeometry() {
+    if (platformMode === 'off' && liftProgress < 0.005) {
+      platformGroup.visible = false;
+      return;
+    }
+    platformGroup.visible = true;
+    plinthGroup.visible = platformMode === 'plinth';
+    liftGroup.visible = platformMode === 'lift' || liftProgress > 0.005;
+    const h = liftProgress * LIFT_MAX_Y;
+    liftRunwayGroup.position.y = h;
+    const angle = Math.atan2(Math.max(0.02, h), 1.32);
+    for (const { arm, sx, dir } of liftArmPairs) {
+      arm.position.set(sx, 0.04 + h * 0.5, 0);
+      arm.rotation.x = dir * angle;
+    }
+  }
+
   // ── Collision data (XZ footprints, world units) ─────────────
   const bounds = { halfW: W / 2, halfD: D / 2, floorY, ceilingY: floorY + H, doorHalfW };
   const bayDoorCollider = {
@@ -733,7 +824,7 @@ export default function buildGarage(scene) {
 
   // Freeze static transforms so Three.js skips matrix recomputation per frame.
   for (const obj of assets) {
-    if (obj === bayDoor || obj === reflector) continue;
+    if (obj === bayDoor || obj === reflector || obj === platformGroup) continue;
     obj.updateMatrix();
     obj.matrixAutoUpdate = false;
   }
@@ -782,6 +873,28 @@ export default function buildGarage(scene) {
     tubeEmissive: tubeMat.emissiveIntensity,
     storageRackGroup,
     storageSlotCount: shelfSlots.length,
+    getPlatformMode: () => platformMode,
+    setPlatformMode(mode = 'off', { instant = false } = {}) {
+      platformMode = mode === 'plinth' || mode === 'lift' ? mode : 'off';
+      liftTarget = platformMode === 'lift' ? 1 : 0;
+      if (instant) liftProgress = liftTarget;
+      syncPlatformGeometry();
+    },
+    getCarElevation() {
+      if (platformMode === 'plinth') return PLINTH_Y;
+      if (platformMode === 'lift' || liftProgress > 0.005) return 0.058 + liftProgress * LIFT_MAX_Y;
+      return 0;
+    },
+    updatePlatform(dt, spinSpeed = 0) {
+      if (platformMode === 'plinth' && spinSpeed) {
+        plinthGroup.rotation.y += spinSpeed * dt;
+      }
+      if (Math.abs(liftTarget - liftProgress) > 1e-4) {
+        const step = Math.min(1, dt * 1.8);
+        liftProgress += Math.sign(liftTarget - liftProgress) * Math.min(step, Math.abs(liftTarget - liftProgress));
+        syncPlatformGeometry();
+      }
+    },
     setWallSignName(rawName) {
       const parsed = parseCarSignLines(rawName);
       signState.line1 = parsed.line1;

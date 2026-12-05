@@ -1,10 +1,18 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
+import { BODY_WRAP_STYLES, PAINT_FINISHES } from '../../three/playground/paintFinishes';
 
 const LIGHT_MODES = [
-  { id: 'neon',      label: 'Neon',      icon: '◈', desc: 'Moody accent'   },
-  { id: 'spotlight', label: 'Stage',     icon: '◉', desc: 'Dramatic spot'  },
-  { id: 'workshop',  label: 'Workshop',  icon: '◎', desc: 'Flat white'     },
+  { id: 'neon',      label: 'Neon',      icon: '◈', desc: 'Moody accent'       },
+  { id: 'spotlight', label: 'Stage',     icon: '◉', desc: 'Dramatic spot'      },
+  { id: 'workshop',  label: 'Workshop',  icon: '◎', desc: 'Flat white'         },
+  { id: 'studio',    label: 'Studio',    icon: '◐', desc: 'Neutral soft light' },
+];
+
+const PLATFORM_MODES = [
+  { id: 'off',    label: 'Floor'     },
+  { id: 'plinth', label: 'Turntable' },
+  { id: 'lift',   label: 'Lift'      },
 ];
 
 // Factory-style GT paint options (hex is the sRGB swatch colour).
@@ -18,24 +26,22 @@ const PAINTS = [
   { id: 'black',   label: 'Jet Black',    hex: 0x111214 },
 ];
 
-const FINISHES = [
-  { id: 'gloss', label: 'Gloss' },
-  { id: 'metallic', label: 'Metallic' },
-  { id: 'satin', label: 'Satin' },
-];
-
 const toCss = (hex) => `#${hex.toString(16).padStart(6, '0')}`;
 
 const GarageToolbar = ({ api, isLoaded, buildState = null, turntableActive = false, className = '' }) => {
   const [activeLightMode, setActiveLightMode] = useState('neon');
   const [activePaint, setActivePaint] = useState('factory');
   const [activeFinish, setActiveFinish] = useState('gloss');
+  const [activeWrapStyle, setActiveWrapStyle] = useState('stripes');
+  const [activePlatform, setActivePlatform] = useState('off');
   const [plateInput, setPlateInput] = useState('GT4 RS');
   const [factoryHex, setFactoryHex] = useState(null);
 
   useEffect(() => {
     if (!buildState) return;
     if (buildState.finish) setActiveFinish(buildState.finish);
+    if (buildState.wrapStyle) setActiveWrapStyle(buildState.wrapStyle);
+    if (buildState.platformMode) setActivePlatform(buildState.platformMode);
     if (buildState.plateText) setPlateInput(buildState.plateText);
     if (buildState.paintHex === null) setActivePaint('factory');
     else if (typeof buildState.paintHex === 'number') {
@@ -47,6 +53,11 @@ const GarageToolbar = ({ api, isLoaded, buildState = null, turntableActive = fal
   if (!isLoaded) return null;
 
   const handleTurntable = () => api.current?.toggleTurntable?.();
+
+  const handlePlatform = (mode) => {
+    setActivePlatform(mode);
+    api.current?.setPlatformMode?.(mode);
+  };
 
   const handleLightMode = (id) => {
     setActiveLightMode(id);
@@ -70,6 +81,12 @@ const GarageToolbar = ({ api, isLoaded, buildState = null, turntableActive = fal
     api.current?.setCarFinish?.(id);
   };
 
+  const handleWrapStyle = (id) => {
+    setActiveWrapStyle(id);
+    setActiveFinish('wrap');
+    api.current?.setWrapStyle?.(id);
+  };
+
   const handlePlateChange = (e) => {
     const val = e.target.value.toUpperCase().replace(/[^A-Z0-9 -]/g, '').slice(0, 10);
     setPlateInput(val);
@@ -88,9 +105,9 @@ const GarageToolbar = ({ api, isLoaded, buildState = null, turntableActive = fal
       className={`flex flex-col gap-3 pointer-events-auto select-none ${className}`}
     >
 
-      {/* ── Turntable ── */}
+      {/* ── Turntable & Platform ── */}
       <div className="bg-black/65 backdrop-blur-xl border border-white/10 rounded-2xl p-3 shadow-[0_10px_30px_rgba(0,0,0,0.5)]">
-        <p className="text-white/40 text-[9px] font-mono uppercase tracking-widest mb-2 px-1">Turntable</p>
+        <p className="text-white/40 text-[9px] font-mono uppercase tracking-widest mb-2 px-1">Turntable & Lift</p>
         <button
           onClick={handleTurntable}
           aria-pressed={turntableActive}
@@ -105,6 +122,26 @@ const GarageToolbar = ({ api, isLoaded, buildState = null, turntableActive = fal
           </span>
           {turntableActive ? 'Stop Rotate' : '360° Rotate'}
         </button>
+        <div className="grid grid-cols-3 gap-1 mt-2" role="radiogroup" aria-label="Car platform">
+          {PLATFORM_MODES.map((pm) => {
+            const active = activePlatform === pm.id;
+            return (
+              <button
+                key={pm.id}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => handlePlatform(pm.id)}
+                className={`py-1 rounded-lg font-mono text-[10px] transition border
+                  ${active
+                    ? 'bg-white text-black border-white font-semibold'
+                    : 'bg-white/5 border-white/10 text-white/70 hover:text-white'}`}
+              >
+                {pm.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* ── Lighting ── */}
@@ -162,21 +199,39 @@ const GarageToolbar = ({ api, isLoaded, buildState = null, turntableActive = fal
           })}
         </div>
         <div className="grid grid-cols-3 gap-1 mt-2.5">
-          {FINISHES.map((f) => (
+          {PAINT_FINISHES.map((f) => (
             <button
               key={f.id}
               type="button"
               onClick={() => handleFinish(f.id)}
               aria-pressed={activeFinish === f.id}
-              className={`py-1 rounded-lg font-mono text-[10px] transition border
+              className={`py-1 px-1 rounded-lg font-mono text-[9.5px] truncate transition border
                 ${activeFinish === f.id
                   ? 'bg-white text-black border-white font-semibold'
                   : 'bg-white/5 border-white/10 text-white/70 hover:text-white'}`}
             >
-              {f.label}
+              {f.label === 'Metallic Flake' ? 'Flake' : f.label === 'Body Wrap' ? 'Wraps' : f.label}
             </button>
           ))}
         </div>
+        {activeFinish === 'wrap' && (
+          <div className="grid grid-cols-2 gap-1 mt-1.5 pt-1.5 border-t border-white/10">
+            {BODY_WRAP_STYLES.map((w) => (
+              <button
+                key={w.id}
+                type="button"
+                onClick={() => handleWrapStyle(w.id)}
+                aria-pressed={activeWrapStyle === w.id}
+                className={`py-1 px-1.5 rounded-lg font-mono text-[9.5px] truncate transition border
+                  ${activeWrapStyle === w.id
+                    ? 'bg-accent-secondary/25 border-accent-secondary/60 text-cyan-200 font-semibold'
+                    : 'bg-white/[0.04] border-white/10 text-white/65 hover:text-white'}`}
+              >
+                {w.label}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="mt-2.5 pt-2 border-t border-white/10 flex items-center gap-2">
           <label htmlFor="custom-plate-input" className="text-white/40 text-[9px] font-mono uppercase">
             Plate

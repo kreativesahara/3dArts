@@ -11,6 +11,7 @@ import CarSlotsPanel from '../components/playground/CarSlotsPanel';
 import PlaygroundReviewController from '../components/playground/PlaygroundReviewController';
 import CarElectricsPanel from '../components/playground/CarElectricsPanel';
 import useGarageScene from '../three/playground/useGarageScene';
+import { CAR_SLOTS } from '../three/playground/carSlots';
 
 const INITIAL_LOAD = { phase: 'downloading', loaded: 0, total: 0 };
 
@@ -23,6 +24,7 @@ const Playground = () => {
   const [cameraMode, setCameraMode] = useState('intro');
   const [panelsOpen, setPanelsOpen] = useState(false); // phones: panels collapsed by default
   const [pickedSlot, setPickedSlot] = useState(null);
+  const [hoveredSlot, setHoveredSlot] = useState(null);
   const [restoredBuild, setRestoredBuild] = useState(null);
 
   const handleSlotPick = useCallback((slotId) => {
@@ -35,6 +37,7 @@ const Playground = () => {
     onError: setError,
     onCameraModeChange: setCameraMode,
     onSlotPick: handleSlotPick,
+    onSlotHover: setHoveredSlot,
     onBuildRestored: setRestoredBuild,
   });
 
@@ -144,6 +147,13 @@ const Playground = () => {
             restoredBuild={restoredBuild}
             onBuildApply={setRestoredBuild}
           />
+        </div>
+      )}
+
+      {/* Hover part indicator */}
+      {isLoaded && !isDriving && hoveredSlot && (
+        <div className="pointer-events-none select-none fixed bottom-20 left-1/2 -translate-x-1/2 z-40 px-3.5 py-1.5 rounded-full bg-black/75 backdrop-blur-md border border-cyan-400/45 text-cyan-200 font-mono text-[11px] tracking-wide shadow-lg">
+          Click to edit · <span className="text-white font-semibold">{CAR_SLOTS[hoveredSlot]?.label || hoveredSlot}</span>
         </div>
       )}
 

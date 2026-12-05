@@ -37,6 +37,38 @@ export const VIEW_PRESETS = {
   storage: { pos: [-2.2, 2.25, 3.8], look: [-7.7, 1.0, -0.3], fixedRoom: true },
 };
 
+// Automatic part framing presets authored in the same showroom frame as VIEW_PRESETS.
+export const SLOT_VIEW_PRESETS = {
+  front_bumper: { pos: [-1.45, 0.72, 5.45], look: [0, 0.16, 2.4] },
+  plate_front: { pos: [0.65, 0.55, 4.95], look: [0, 0.12, 2.7] },
+  bonnet: { pos: [-1.75, 1.85, 4.25], look: [0, 0.92, 1.1] },
+  headlamp_L: { pos: [2.25, 0.85, 4.45], look: [1.05, 0.44, 2.1] },
+  headlamp_R: { pos: [-2.25, 0.85, 4.45], look: [-1.05, 0.44, 2.1] },
+  wing: { pos: [1.65, 1.48, -5.6], look: [0, 0.76, -3.1] },
+  rear_hatch: { pos: [1.8, 1.92, -4.5], look: [0, 1.0, -1.6] },
+  rear_bumper: { pos: [-1.55, 0.78, -5.5], look: [0, 0.28, -2.6] },
+  diffuser: { pos: [1.35, 0.52, -5.45], look: [0, 0.14, -2.9] },
+  plate_rear: { pos: [-0.65, 0.7, -4.95], look: [0, 0.22, -2.7] },
+  taillamp_L: { pos: [2.35, 0.92, -4.65], look: [1.05, 0.48, -2.5] },
+  taillamp_R: { pos: [-2.35, 0.92, -4.65], look: [-1.05, 0.48, -2.5] },
+  side_intake_L: { pos: [4.2, 0.78, 0.25], look: [1.35, 0.36, -1.1] },
+  side_intake_R: { pos: [-4.2, 0.78, 0.25], look: [-1.35, 0.36, -1.1] },
+  mirror_L: { pos: [3.65, 1.18, 2.45], look: [1.28, 0.74, 0.82] },
+  mirror_R: { pos: [-3.65, 1.18, 2.45], look: [-1.28, 0.74, 0.82] },
+  door_L: { pos: [4.85, 1.12, 1.2], look: [1.18, 0.45, 0.2] },
+  door_R: { pos: [-4.85, 1.12, 1.2], look: [-1.18, 0.45, 0.2] },
+  wheel_FL: { pos: [3.95, 0.58, 2.9], look: [1.25, 0.16, 1.85] },
+  wheel_FR: { pos: [-3.95, 0.58, 2.9], look: [-1.25, 0.16, 1.85] },
+  wheel_RL: { pos: [3.95, 0.58, -0.8], look: [1.25, 0.16, -1.85] },
+  wheel_RR: { pos: [-3.95, 0.58, -0.8], look: [-1.25, 0.16, -1.85] },
+  caliper_FL: { pos: [3.65, 0.52, 2.75], look: [1.25, 0.16, 1.85] },
+  caliper_FR: { pos: [-3.65, 0.52, 2.75], look: [-1.25, 0.16, 1.85] },
+  caliper_RL: { pos: [3.65, 0.52, -0.95], look: [1.25, 0.16, -1.85] },
+  caliper_RR: { pos: [-3.65, 0.52, -0.95], look: [-1.25, 0.16, -1.85] },
+  shell: { pos: [5.4, 1.85, 5.2], look: [0, 0.5, 0] },
+  glass: { pos: [4.2, 2.05, 3.6], look: [0, 0.75, 0] },
+};
+
 const CHASE = { radius: 9.8, phi: 1.15, lookAhead: 2.2, lookHeight: 0.5, holdAfterInput: 1.4 };
 const TURNTABLE = { radius: 8, height: 2, speed: 0.35 };
 
@@ -118,12 +150,13 @@ export function createCameraRig({ camera, controls, bounds, worldBounds = null, 
     return v;
   }
 
-  /** Showroom-frame point → world, following the car's pose. */
+  /** Showroom-frame point → world, following the car's pose (and lift elevation). */
   function fromCarFrame(out, p, car) {
     out.set(p[0] ?? p.x, p[1] ?? p.y, p[2] ?? p.z);
     if (car) {
       out.applyAxisAngle(UP, car.rig.rotation.y - car.showroomYaw);
       out.x += car.rig.position.x;
+      out.y += car.rig.position.y - bounds.floorY;
       out.z += car.rig.position.z;
     }
     return out;
@@ -131,7 +164,7 @@ export function createCameraRig({ camera, controls, bounds, worldBounds = null, 
 
   function carCenter(out, car) {
     if (!car) return out.set(0, 0.4, 0);
-    return out.set(car.rig.position.x, bounds.floorY + car.size.height * 0.45, car.rig.position.z);
+    return out.set(car.rig.position.x, car.rig.position.y + car.size.height * 0.45, car.rig.position.z);
   }
 
   function flyTo(pos, look, next, car = null) {
@@ -192,7 +225,7 @@ export function createCameraRig({ camera, controls, bounds, worldBounds = null, 
     },
 
     setView(name, car) {
-      const preset = VIEW_PRESETS[name];
+      const preset = VIEW_PRESETS[name] || SLOT_VIEW_PRESETS[name];
       if (!preset) return;
       const isOutside = car && (car.rig.position.z > bounds.halfD - 2 || Math.abs(car.rig.position.x) > bounds.halfW);
       const pos =
@@ -205,6 +238,15 @@ export function createCameraRig({ camera, controls, bounds, worldBounds = null, 
               : fromCarFrame(new THREE.Vector3(), preset.pos, car);
       const look = preset.fixedRoom ? new THREE.Vector3(...preset.look) : fromCarFrame(new THREE.Vector3(), preset.look, car);
       flyTo(pos, look, name === 'drive' ? 'driveIdle' : 'free', car);
+    },
+
+    setSlotView(slotId, car) {
+      const preset = SLOT_VIEW_PRESETS[slotId];
+      if (preset) {
+        this.setView(slotId, car);
+        return true;
+      }
+      return false;
     },
 
     focus(camPos, lookAt, car) {
