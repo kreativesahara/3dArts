@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import { useRef } from 'react';
 import { useForm } from "react-hook-form";
 import { motion, useInView } from 'framer-motion';
 import Navbar from '../components/navbar/Navbar';

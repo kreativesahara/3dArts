@@ -1,463 +1,320 @@
-import { useRef, useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import buildGarage from './buildGarage';
 import buildLighting from './buildLighting';
+import { createLightingDirector } from './lightingModes';
 import loadPorscheModel from './loadPorscheModel';
 import { createCamera, resizeCamera } from './createCamera';
-import { pulseAccentLights } from './lightingEffects';
+import { createCameraRig } from './cameraRig';
+import { createCarController, createKeyboardInput, NO_INPUT } from './carController';
+import { createPostProcessing } from './postprocessing';
+import { disposeObject } from './disposeObject';
+import { easeInOutSine, isMobileViewport, prefersReducedMotion } from './math';
 
 /* ─────────────────────────────────────────────────────────────
-   Sets up, animates and tears down the garage scene on a
-   canvas. Returns the ref to attach to a <canvas>.
+   React glue for the garage scene. Builds the world, runs the
+   frame loop and exposes an imperative API to the UI.
+
+   Options (callbacks may change between renders; the latest is
+   always used and they never restart the scene):
+     onLoadState({ phase, loaded, total })   phase: downloading|compiling|ready
+     onError({ kind: 'webgl' | 'load', message })
+     onCameraModeChange(mode)
+     reloadKey   change to tear down and rebuild (e.g. Retry)
    ───────────────────────────────────────────────────────────── */
-export default function useGarageScene(onProgress, onSpeedChange) {
+
+const REVEAL_SECONDS = 4.2;
+const SPEED_EMIT_INTERVAL = 1 / 30;
+
+const idleApi = () => ({
+  setCarColor: () => {},
+  setCameraView: () => {},
+  focusFeature: () => {},
+  toggleTurntable: () => {},
+  setLightingMode: () => {},
+  takeScreenshot: () => {},
+  subscribeSpeed: () => () => {},
+  cameraMode: 'intro',
+});
+
+export default function useGarageScene(options = {}) {
   const canvasRef = useRef(null);
-  const apiRef = useRef({
-    setCarColor: () => {},
-    setCameraView: () => {},
-    focusFeature: () => {},
-    toggleTurntable: () => {},
-    setLightingMode: () => {},
-    takeScreenshot: () => {},
-    cameraMode: 'follow', // 'follow' | 'fixed' | 'turntable'
+  const apiRef = useRef(idleApi());
+  const optionsRef = useRef(options);
+  const { reloadKey = 0 } = options;
+
+  useEffect(() => {
+    optionsRef.current = options;
   });
 
   useEffect(() => {
-    // ── Core Setup ────────────────────────────────────────────
-    const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0x0a0a12, 0.022);
+    const canvas = canvasRef.current;
+    if (!canvas) return undefined;
+    const emit = (name, ...args) => optionsRef.current[name]?.(...args);
+    const signal = { aborted: false };
+    const reducedMotion = prefersReducedMotion();
+    const isMobile = isMobileViewport();
 
-    const camera = createCamera();
-
-    const renderer = new THREE.WebGLRenderer({
-      canvas: canvasRef.current,
-      antialias: true,
-      alpha: false,
-    });
-    renderer.setClearColor(0x0a0a0f, 1);
+    // ── Renderer ──────────────────────────────────────────────
+    let renderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        canvas,
+        antialias: false, // MSAA happens in the post-processing target
+        powerPreference: 'high-performance',
+      });
+    } catch {
+      emit('onError', { kind: 'webgl', message: 'WebGL is unavailable in this browser.' });
+      return undefined;
+    }
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.1;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    // Shadows only re-render when the car actually moves.
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
 
-    // ── Controls ──────────────────────────────────────────────
+    // ── Scene, camera, environment ────────────────────────────
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(0x0a0a12, 0.022);
+    const camera = createCamera();
+
+    // Image-based lighting for the *car only*: paint, chrome and glass
+    // get something to reflect (without it metals read as flat grey),
+    // while the garage keeps its dark, moody direct-light look.
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const room = new RoomEnvironment();
+    const envTarget = pmrem.fromScene(room, 0.04);
+    room.dispose?.();
+    pmrem.dispose();
+
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.06;
-    controls.enablePan = true;
-    controls.minDistance = 3;
-    controls.maxDistance = 14;
+    controls.minDistance = 2;
     controls.maxPolarAngle = Math.PI / 2 - 0.05;
     controls.minPolarAngle = 0.2;
     controls.target.set(0, 0.4, 0);
 
-    // Pan limits (Disabled tight limits so user can drive around, added soft boundaries in animate)
-    controls.addEventListener('change', () => {
-      // Just clamp Y to keep it above ground
-      controls.target.y = THREE.MathUtils.clamp(controls.target.y, -0.3, 2.5);
+    const garage = buildGarage(scene);
+    const lights = buildLighting(scene);
+    const post = createPostProcessing(renderer, scene, camera, { msaa: isMobile ? 0 : 4 });
+    const lighting = createLightingDirector({ lights, scene, bloomPass: post.bloom, garage });
+    lighting.setMode('neon', { instant: true });
+
+    const cameraRig = createCameraRig({
+      camera,
+      controls,
+      bounds: garage.bounds,
+      reducedMotion,
+      onModeChange: (mode) => {
+        apiRef.current.cameraMode = mode;
+        emit('onCameraModeChange', mode);
+      },
+    });
+    const input = createKeyboardInput();
+
+    // ── Sizing (with a simple adaptive-resolution governor) ───
+    let pixelRatio = Math.min(window.devicePixelRatio, isMobile ? 1.5 : 2);
+    const resize = () => {
+      const w = canvas.clientWidth || window.innerWidth;
+      const h = canvas.clientHeight || window.innerHeight;
+      renderer.setPixelRatio(pixelRatio);
+      renderer.setSize(w, h, false);
+      post.setSize(w, h, pixelRatio);
+      resizeCamera(camera, w, h);
+      cameraRig.setBaseMaxDistance(w < 768 ? 16 : 14);
+    };
+    resize();
+    const resizeObserver = new ResizeObserver(resize);
+    resizeObserver.observe(canvas);
+
+    // ── Car state ─────────────────────────────────────────────
+    let car = null;
+    let controller = null;
+    const reveal = { t: 0, done: false };
+    const paint = { from: new THREE.Color(), to: new THREE.Color(), now: new THREE.Color(), t: 1 };
+    const speedListeners = new Set();
+    let lastSpeedEmit = 0;
+    let lastSpeedValue = -1;
+
+    // ── API for the UI ────────────────────────────────────────
+    Object.assign(apiRef.current, {
+      setCarColor(hex) {
+        if (!car || car.paintMaterials.length === 0) return;
+        paint.from.copy(car.paintMaterials[0].color);
+        paint.to.setHex(hex);
+        paint.t = reducedMotion ? 1 : 0;
+        if (reducedMotion) car.paintMaterials.forEach((m) => m.color.copy(paint.to));
+      },
+      getCarColor() {
+        return car?.paintMaterials[0]?.color.getHex() ?? null;
+      },
+      setCameraView(name) {
+        cameraRig.setView(name, car);
+      },
+      focusFeature(camPos, lookAt) {
+        cameraRig.focus(camPos, lookAt, car);
+      },
+      toggleTurntable() {
+        cameraRig.toggleTurntable(car);
+      },
+      setLightingMode(name) {
+        lighting.setMode(name, { instant: reducedMotion });
+      },
+      takeScreenshot() {
+        post.render(0); // draw synchronously so the buffer is still valid
+        canvas.toBlob((blob) => {
+          if (!blob) return;
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `porsche-gt4-garage-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.png`;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }, 'image/png');
+      },
+      subscribeSpeed(fn) {
+        speedListeners.add(fn);
+        return () => speedListeners.delete(fn);
+      },
     });
 
-    // ── Responsive Sizing ─────────────────────────────────────
-    const updateSize = () => {
-      const w = window.innerWidth;
-      const h = window.innerHeight;
-      renderer.setSize(w, h);
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-      resizeCamera(camera, w, h);
-      controls.minDistance = w < 768 ? 5 : 3;
-      controls.maxDistance = w < 768 ? 16 : 14;
-    };
-    updateSize();
-
-    // ── Build Environment ─────────────────────────────────────
-    const garageAssets = buildGarage(scene);
-    const lightsArr = buildLighting(scene);
-
-    // ── Vehicle Physics State ─────────────────────────────────
-    const keys = { w: false, a: false, s: false, d: false, up: false, down: false, left: false, right: false };
-    let speed = 0;
-    const maxSpeed = 0.3;
-    const acceleration = 0.005;
-    const friction = 0.002;
-    let steering = 0;
-    
-    let carModel = null;
-    let carWheels = [];
-    let carBodyMaterial = null;
-
-    // ── Camera Transition State ───────────────────────────────
-    const targetCamPos = new THREE.Vector3();
-    const targetCamLook = new THREE.Vector3();
-    let isTransitioning = false;
-
-    // ── Turntable State ───────────────────────────────────────
-    let turntableAngle = 0;
-    const turntableRadius = 8;
-    const turntableSpeed = 0.004; // radians per frame
-    const turntableHeight = 2.0;
-
-    // ── Lighting Mode State ───────────────────────────────────
-    // Indices into lightsArr:  0=ambient, 1=hemi, 2=key, 3=fill, 4=rim, 5=accentPt, 6=cyanPt, 7-10=tube pts
-    const LIGHT_MODES = {
-      neon:      { ambientI: 0.3,  keyI: 0.6,  fillColor: 0x6688ff, fillI: 30, rimColor: 0x6c63ff, rimI: 45, accentI: 10, cyanI: 9,  bgColor: 0x0a0a12 },
-      spotlight: { ambientI: 0.05, keyI: 3.5,  fillColor: 0x334466, fillI: 5,  rimColor: 0x222244, rimI: 5,  accentI: 0,  cyanI: 0,  bgColor: 0x060608 },
-      workshop:  { ambientI: 0.8,  keyI: 2.2,  fillColor: 0xffffff, fillI: 20, rimColor: 0xeeeeff, rimI: 8,  accentI: 0,  cyanI: 0,  bgColor: 0x141420 },
-    };
-    let lightingPulseEnabled = true;
-
-    const onKeyDown = (e) => {
-      const key = e.key.toLowerCase();
-      if (keys.hasOwnProperty(key) || key.startsWith('arrow')) {
-        if (key === 'w' || key === 'arrowup') keys.w = true;
-        if (key === 's' || key === 'arrowdown') keys.s = true;
-        if (key === 'a' || key === 'arrowleft') keys.a = true;
-        if (key === 'd' || key === 'arrowright') keys.d = true;
-      }
-    };
-
-    const onKeyUp = (e) => {
-      const key = e.key.toLowerCase();
-      if (keys.hasOwnProperty(key) || key.startsWith('arrow')) {
-        if (key === 'w' || key === 'arrowup') keys.w = false;
-        if (key === 's' || key === 'arrowdown') keys.s = false;
-        if (key === 'a' || key === 'arrowleft') keys.a = false;
-        if (key === 'd' || key === 'arrowright') keys.d = false;
-      }
-    };
-
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
-
-    // ── Load Porsche 911 ──────────────────────────────────────
-    loadPorscheModel(scene, onProgress).then(({ model, wheels, bodyMaterial }) => {
-      carModel = model;
-      carWheels = wheels;
-      carBodyMaterial = bodyMaterial;
-
-      // Define API methods once model is loaded
-      apiRef.current.setCarColor = (hex) => {
-        if (carBodyMaterial) {
-          carBodyMaterial.color.setHex(hex);
-        }
-      };
-
-      apiRef.current.setCameraView = (viewName) => {
-        if (!carModel) return;
-        apiRef.current.cameraMode = 'fixed';
-        isTransitioning = true;
-        
-        // Base positions relative to car
-        const carPos = carModel.position;
-        
-        switch (viewName) {
-          case 'front':
-            targetCamPos.set(carPos.x, carPos.y + 1.2, carPos.z + 7.5);
-            targetCamLook.set(carPos.x, carPos.y + 0.5, carPos.z);
-            break;
-          case 'side':
-            targetCamPos.set(carPos.x + 7.5, carPos.y + 1.2, carPos.z);
-            targetCamLook.set(carPos.x, carPos.y + 0.5, carPos.z);
-            break;
-          case 'rear':
-            targetCamPos.set(carPos.x, carPos.y + 1.8, carPos.z - 7.5);
-            targetCamLook.set(carPos.x, carPos.y + 0.5, carPos.z);
-            break;
-          case 'top':
-            targetCamPos.set(carPos.x, carPos.y + 9, carPos.z);
-            targetCamLook.set(carPos.x, carPos.y, carPos.z);
-            break;
-          case 'drive':
-          default:
-            // Calculate bonnet target for initial look
-            const bonnetOffset = new THREE.Vector3(0, 0, 2.8);
-            bonnetOffset.applyQuaternion(carModel.quaternion);
-            const bonnetLook = carModel.position.clone().add(bonnetOffset);
-            
-            // Offset for top right corner of the front garage wall
-            targetCamPos.set(carPos.x - 8.5, carPos.y + 6.0, carPos.z - 10.5);
-            targetCamLook.set(bonnetLook.x, bonnetLook.y + 0.5, bonnetLook.z);
-            apiRef.current.cameraMode = 'drive_transition';
-            apiRef.current.hasDriven = false;
-            isTransitioning = true;
-            break;
-        }
-      };
-
-      // focusFeature: fly camera to an exact world position and look-at point
-      apiRef.current.focusFeature = (camPos, lookAtPos) => {
-        apiRef.current.cameraMode = 'fixed';
-        isTransitioning = true;
-        targetCamPos.set(camPos.x, camPos.y, camPos.z);
-        targetCamLook.set(lookAtPos.x, lookAtPos.y, lookAtPos.z);
-      };
-
-      // toggleTurntable: orbit camera 360° around the car
-      apiRef.current.toggleTurntable = () => {
-        if (apiRef.current.cameraMode === 'turntable') {
-          apiRef.current.cameraMode = 'follow';
-        } else {
-          apiRef.current.cameraMode = 'turntable';
-          // Seed turntable angle from current camera position relative to car
-          const carPos = carModel ? carModel.position : new THREE.Vector3();
-          const dx = camera.position.x - carPos.x;
-          const dz = camera.position.z - carPos.z;
-          turntableAngle = Math.atan2(dx, dz);
-        }
-      };
-
-      // setLightingMode: swap the garage atmosphere
-      apiRef.current.setLightingMode = (modeName) => {
-        const m = LIGHT_MODES[modeName];
-        if (!m) return;
-        lightingPulseEnabled = (modeName === 'neon');
-        lightsArr[0].intensity = m.ambientI;           // ambient
-        lightsArr[2].intensity = m.keyI;               // key
-        lightsArr[3].color.setHex(m.fillColor);
-        lightsArr[3].intensity = m.fillI;              // fill
-        lightsArr[4].color.setHex(m.rimColor);
-        lightsArr[4].intensity = m.rimI;               // rim
-        lightsArr[5].intensity = m.accentI;            // warm accent
-        lightsArr[6].intensity = m.cyanI;              // cyan
-        // Tube overhead lights (indices 7-10)
-        for (let i = 7; i <= 10; i++) {
-          if (lightsArr[i]) lightsArr[i].intensity = modeName === 'workshop' ? 25 : modeName === 'spotlight' ? 0 : 15;
-        }
-        renderer.setClearColor(m.bgColor, 1);
-        scene.fog = new THREE.FogExp2(m.bgColor, modeName === 'spotlight' ? 0.018 : 0.022);
-      };
-
-      // takeScreenshot: downloads current frame as PNG
-      apiRef.current.takeScreenshot = () => {
-        // Render one extra frame to ensure latest state
-        renderer.render(scene, camera);
-        const dataURL = renderer.domElement.toDataURL('image/png');
-        const a = document.createElement('a');
-        a.href = dataURL;
-        a.download = 'porsche-gt4-garage.png';
-        a.click();
-      };
-
-      if (onProgress) onProgress(100);
-    }).catch(err => console.error(err));
-
-    controls.update();
-
-    // ── Animation Loop ────────────────────────────────────────
-    let frameId;
-    const clock = new THREE.Clock();
-    let hologramFinished = false;
-
-    function animate() {
-      frameId = requestAnimationFrame(animate);
-      const delta = clock.getDelta();
-      const elapsed = clock.getElapsedTime();
-      
-      if (lightingPulseEnabled) pulseAccentLights(lightsArr, elapsed);
-
-      // ── Hologram Reveal Animation ─────────────────────────────
-      if (carModel && carModel.userData.hologramUniforms) {
-        const uniforms = carModel.userData.hologramUniforms;
-        uniforms.uTime.value = elapsed;
-        
-        // Smoothly build the car from bottom up (-1.0 to 3.0)
-        if (uniforms.uRevealY.value < 3.0) {
-          uniforms.uRevealY.value += 0.5 * delta; // Takes exactly 8 seconds to reveal (4.0 units / 0.5)
-        } else if (!hologramFinished) {
-          hologramFinished = true;
-          // Trigger the dramatic camera swing exactly when the car finishes materialising
-          apiRef.current.setCameraView('front');
-        }
-      }
-
-      // ── Driving Physics ─────────────────────────────────────
-      if (carModel) {
-        // Accelerate / Brake — only when driving
-        const isDriveMode = ['follow', 'drive_transition', 'chase_transition'].includes(apiRef.current.cameraMode);
-        if (isDriveMode) {
-          if (keys.w) speed += acceleration;
-          else if (keys.s) speed -= acceleration;
-          else {
-            // Friction
-            if (speed > 0) { speed -= friction; if (speed < 0) speed = 0; }
-            else if (speed < 0) { speed += friction; if (speed > 0) speed = 0; }
-          }
-        } else {
-          // Not driving — bleed speed to zero via friction so car coasts to stop
-          if (speed > 0) { speed -= friction; if (speed < 0) speed = 0; }
-          else if (speed < 0) { speed += friction; if (speed > 0) speed = 0; }
-        }
-
-        // Clamp speed
-        speed = THREE.MathUtils.clamp(speed, -maxSpeed / 2, maxSpeed);
-
-        // Steering — only when driving
-        if (isDriveMode) {
-          const turnSpeed = 0.02;
-          if (keys.a && speed !== 0) steering += turnSpeed;
-          else if (keys.d && speed !== 0) steering -= turnSpeed;
-          else steering *= 0.8;
-        } else {
-          steering *= 0.8; // auto-centre when not driving
-        }
-        steering = THREE.MathUtils.clamp(steering, -0.3, 0.3);
-
-        // Apply movement
-        const dir = speed > 0 ? 1 : (speed < 0 ? -1 : 0);
-        carModel.rotation.y += steering * dir * (Math.abs(speed) / maxSpeed);
-
-        const velocity = new THREE.Vector3(0, 0, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), carModel.rotation.y);
-        carModel.position.add(velocity.multiplyScalar(speed));
-
-        // Animate wheels
-        if (carWheels && carWheels.length > 0) {
-          const wheelCircumference = 2 * Math.PI * 0.35;
-          const rotationAngle = (speed / wheelCircumference) * Math.PI * 2;
-          carWheels.forEach(wheel => wheel.rotateX(rotationAngle));
-        }
-
-        // Trigger transition to chase cam if user starts driving from the corner
-        if (keys.w || keys.s || keys.a || keys.d) {
-           if (apiRef.current.cameraMode === 'drive_transition' || (apiRef.current.cameraMode === 'follow' && !apiRef.current.hasDriven)) {
-              apiRef.current.cameraMode = 'chase_transition';
-              apiRef.current.hasDriven = true;
-              isTransitioning = true;
-           }
-        }
-
-        // Report speed to React
-        if (onSpeedChange) onSpeedChange(Math.abs(speed) / maxSpeed);
-
-        // Camera Follow, Fixed View, or Turntable
-        if (apiRef.current.cameraMode === 'turntable') {
-          turntableAngle += turntableSpeed;
-          const carPos = carModel.position;
-          const tx = carPos.x + Math.sin(turntableAngle) * turntableRadius;
-          const tz = carPos.z + Math.cos(turntableAngle) * turntableRadius;
-          camera.position.lerp(new THREE.Vector3(tx, carPos.y + turntableHeight, tz), 0.04);
-          controls.target.lerp(new THREE.Vector3(carPos.x, carPos.y + 0.5, carPos.z), 0.04);
-        } else if (apiRef.current.cameraMode === 'follow') {
-          // Calculate the bonnet position
-          const bonnetOffset = new THREE.Vector3(0, 0, 2.8);
-          bonnetOffset.applyQuaternion(carModel.quaternion);
-          const bonnetTarget = carModel.position.clone().add(bonnetOffset);
-          bonnetTarget.y += 0.5;
-
-          const offset = new THREE.Vector3();
-          offset.subVectors(camera.position, controls.target);
-          controls.target.copy(bonnetTarget);
-          
-          // Move camera with car
-          camera.position.copy(controls.target).add(offset);
-  
-          // Camera Collision with Walls (prevent clipping outside)
-          const camLimitX = 8.5;
-          const camLimitZ = 10.5;
-          if (camera.position.x > camLimitX) camera.position.x = camLimitX;
-          if (camera.position.x < -camLimitX) camera.position.x = -camLimitX;
-          if (camera.position.z > camLimitZ) camera.position.z = camLimitZ;
-          if (camera.position.z < -camLimitZ) camera.position.z = -camLimitZ;
-          
-          // Collision Detection with Garage Walls
-          // The car is scaled to 7.5 units long. Half length is 3.75.
-          // Wall boundaries are roughly X=8, Z=10. 
-          // We subtract 3.75 so the origin stops before the bumper hits the wall.
-          const limitX = 8.0 - 3.75;
-          const limitZ = 10.0 - 3.75;
-          let collision = false;
-          
-          if (carModel.position.x > limitX) { carModel.position.x = limitX; collision = true; }
-          if (carModel.position.x < -limitX) { carModel.position.x = -limitX; collision = true; }
-          if (carModel.position.z > limitZ) { carModel.position.z = limitZ; collision = true; }
-          if (carModel.position.z < -limitZ) { carModel.position.z = -limitZ; collision = true; }
-          
-          if (collision) {
-            // Bounce effect: reverse speed and dampen it heavily
-            speed = -speed * 0.4;
-            // Small camera bump
-            camera.position.y += (Math.random() - 0.5) * 0.3;
-            camera.position.x += (Math.random() - 0.5) * 0.3;
-          }
-          
-          // Move camera with car (again after bounce)
-          camera.position.copy(controls.target).add(offset);
-        } else if (apiRef.current.cameraMode === 'fixed' && isTransitioning) {
-          // Lerp camera to target
-          camera.position.lerp(targetCamPos, 0.05);
-          controls.target.lerp(targetCamLook, 0.05);
-          
-          // Stop transitioning if close enough
-          if (camera.position.distanceTo(targetCamPos) < 0.01) {
-            isTransitioning = false;
-          }
-        } else if (apiRef.current.cameraMode === 'drive_transition' && isTransitioning) {
-          // Dynamically compute the corner target relative to the moving car
-          const dynamicTarget = new THREE.Vector3(carModel.position.x - 8.5, carModel.position.y + 6.0, carModel.position.z - 10.5);
-          
-          const bonnetOffset = new THREE.Vector3(0, 0, 2.8);
-          bonnetOffset.applyQuaternion(carModel.quaternion);
-          const dynamicLook = carModel.position.clone().add(bonnetOffset);
-          dynamicLook.y += 0.5;
-
-          // Lerp camera to the drive mode start position
-          camera.position.lerp(dynamicTarget, 0.05);
-          controls.target.lerp(dynamicLook, 0.05);
-          
-          // Once it reaches the corner offset, switch to follow mode
-          if (camera.position.distanceTo(dynamicTarget) < 0.1) {
-            apiRef.current.cameraMode = 'follow';
-            isTransitioning = false;
-          }
-        } else if (apiRef.current.cameraMode === 'chase_transition' && isTransitioning) {
-          // Snap camera to follow behind the car once the user starts driving
-          // Lifted up to Y=8.0 and Z=13.0 to give an exact 30-degree elevation angle viewing the bonnet
-          const idealOffset = new THREE.Vector3(0, 8.0, 13.0);
-          idealOffset.applyQuaternion(carModel.quaternion);
-          const dynamicTarget = carModel.position.clone().add(idealOffset);
-          
-          const bonnetOffset = new THREE.Vector3(0, 0, 2.8);
-          bonnetOffset.applyQuaternion(carModel.quaternion);
-          const dynamicLook = carModel.position.clone().add(bonnetOffset);
-          dynamicLook.y += 0.5;
-          
-          camera.position.lerp(dynamicTarget, 0.05);
-          controls.target.lerp(dynamicLook, 0.05);
-          
-          if (camera.position.distanceTo(dynamicTarget) < 0.2) {
-            apiRef.current.cameraMode = 'follow';
-            isTransitioning = false;
-          }
-        }
-      }
-
-      controls.update();
-      renderer.render(scene, camera);
-    }
-    animate();
-
-    // ── Resize Listener ───────────────────────────────────────
-    const handleResize = () => updateSize();
-    window.addEventListener('resize', handleResize);
-
-    // ── Cleanup ───────────────────────────────────────────────
-    return () => {
-      window.removeEventListener('resize', handleResize);
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
-      cancelAnimationFrame(frameId);
-      controls.dispose();
-      renderer.dispose();
-
-      garageAssets.forEach((obj) => {
-        if (obj.geometry) obj.geometry.dispose();
-        if (obj.material) {
-          if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
-          else obj.material.dispose();
-        }
+    // ── Load the car ──────────────────────────────────────────
+    emit('onLoadState', { phase: 'downloading', loaded: 0, total: 0 });
+    loadPorscheModel({
+      renderer,
+      scene,
+      camera,
+      floorY: garage.bounds.floorY,
+      envMap: envTarget.texture,
+      isMobile,
+      signal,
+      onProgress: ({ loaded, total }) => {
+        if (signal.aborted) return;
+        const done = total > 0 && loaded >= total;
+        emit('onLoadState', { phase: done ? 'compiling' : 'downloading', loaded, total });
+      },
+    })
+      .then((loaded) => {
+        if (!loaded || signal.aborted) return;
+        car = loaded;
+        controller = createCarController(car, { bounds: garage.bounds, obstacles: garage.obstacles });
+        scene.add(car.rig);
+        lighting.setEnvTargets([...car.cleanMaterials, ...car.holoMaterials]);
+        lights.followTarget(car.rig.position);
+        renderer.shadowMap.needsUpdate = true;
+        if (reducedMotion) reveal.t = 1;
+        emit('onLoadState', { phase: 'ready', loaded: 1, total: 1 });
+      })
+      .catch((err) => {
+        if (signal.aborted) return;
+        console.error('[garage] failed to load the car model', err);
+        emit('onError', { kind: 'load', message: err?.message || 'The 3D model failed to load.' });
       });
+
+    // ── Frame loop ────────────────────────────────────────────
+    const clock = new THREE.Clock();
+    let slowTime = 0;
+
+    function updateReveal(dt, elapsed) {
+      if (reveal.done) return;
+      reveal.t = Math.min(1, reveal.t + dt / REVEAL_SECONDS);
+      const e = easeInOutSine(reveal.t);
+      const { from, to } = car.revealRange;
+      car.hologram.uniforms.uTime.value = elapsed;
+      car.hologram.uniforms.uRevealY.value = from + (to - from) * e;
+      // The contact shadow "lands" as the car materialises.
+      garage.shadowPlane.material.opacity = garage.shadowOpacity * e;
+
+      if (reveal.t >= 1) {
+        reveal.done = true;
+        car.finishReveal();
+        lighting.setEnvTargets(car.cleanMaterials);
+        garage.shadowPlane.material.opacity = garage.shadowOpacity;
+        if (cameraRig.mode === 'intro') cameraRig.setView('front', car);
+      }
+    }
+
+    function emitSpeed(ratio, elapsed) {
+      if (speedListeners.size === 0) return;
+      const changed = Math.abs(ratio - lastSpeedValue) > 0.002 || (ratio === 0 && lastSpeedValue !== 0);
+      if (!changed || elapsed - lastSpeedEmit < SPEED_EMIT_INTERVAL) return;
+      lastSpeedEmit = elapsed;
+      lastSpeedValue = ratio;
+      speedListeners.forEach((fn) => fn(ratio));
+    }
+
+    function frame() {
+      const dt = Math.min(clock.getDelta(), 1 / 20); // avoid jumps after tab switches
+      const elapsed = clock.elapsedTime;
+
+      lighting.update(dt, elapsed);
+
+      if (car) {
+        updateReveal(dt, elapsed);
+
+        if (paint.t < 1) {
+          paint.t = Math.min(1, paint.t + dt / 0.6);
+          paint.now.lerpColors(paint.from, paint.to, easeInOutSine(paint.t));
+          car.paintMaterials.forEach((m) => m.color.copy(paint.now));
+        }
+
+        const driving = cameraRig.isDriving && reveal.done;
+        if (driving && cameraRig.mode === 'driveIdle' && input.active) cameraRig.startChase();
+        const result = controller.update(dt, driving ? input.state : NO_INPUT);
+        if (result.impact > 0.05) cameraRig.addTrauma(0.25 + result.impact * 0.6);
+        if (result.moving) {
+          lights.followTarget(car.rig.position);
+          renderer.shadowMap.needsUpdate = true;
+        }
+        emitSpeed(result.speedRatio, elapsed);
+      }
+
+      cameraRig.update(dt, car);
+
+      cameraRig.applyShake(dt);
+      post.render(dt);
+      cameraRig.removeShake();
+
+      // Adaptive resolution: if we're consistently under ~40 fps,
+      // step the pixel ratio down (never below 1).
+      slowTime = dt > 1 / 40 ? slowTime + dt : Math.max(0, slowTime - dt * 0.5);
+      if (slowTime > 2 && pixelRatio > 1) {
+        pixelRatio = Math.max(1, pixelRatio - 0.25);
+        slowTime = 0;
+        resize();
+      }
+    }
+    renderer.setAnimationLoop(frame);
+
+    // ── Teardown ──────────────────────────────────────────────
+    return () => {
+      signal.aborted = true;
+      renderer.setAnimationLoop(null);
+      resizeObserver.disconnect();
+      input.dispose();
+      cameraRig.dispose();
+      controls.dispose();
+      speedListeners.clear();
+      apiRef.current = idleApi();
+
+      if (car) {
+        scene.remove(car.rig);
+        car.dispose();
+      }
+      garage.dispose();
+      disposeObject(scene);
+      envTarget.dispose();
+      post.dispose();
+      renderer.dispose();
     };
-  }, []);
+  }, [reloadKey]);
 
   return { canvasRef, api: apiRef };
 }
+

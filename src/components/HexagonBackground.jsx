@@ -17,7 +17,6 @@ export default function HexagonBackground() {
     // ── Config ──────────────────────────────────────────────
     const HEX_RADIUS  = 36;      // flat-to-flat half-width
     const LINE_W      = 1.2;
-    const BASE_COLOR  = 'rgba(108, 99, 255, 0.06)';
     const GLOW_COLOR  = 'rgba(108, 99, 255, ';   // appended with alpha + ')'
     const ACCENT_COLOR = 'rgba(0, 212, 255, ';
     const WAVE_SPEED  = 0.0004;  // radians per ms

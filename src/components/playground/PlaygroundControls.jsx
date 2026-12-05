@@ -1,5 +1,3 @@
-import React from 'react';
-
 const views = [
   { id: 'drive', label: 'Drive' },
   { id: 'front', label: 'Front' },
@@ -27,6 +25,7 @@ const PlaygroundControls = ({ api, isLoaded, activeView, onViewChange }) => {
           <button
             key={v.id}
             onClick={() => handleViewClick(v.id)}
+            aria-pressed={activeView === v.id}
             className={`px-4 py-2 rounded-lg text-sm text-left transition-all duration-300 ${activeView === v.id ? 'bg-white text-black font-semibold' : 'text-white/80 hover:bg-white/10'}`}
           >
             {v.label}

@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { preloadRoute } from '../../routes/pages';
 import { motion } from 'framer-motion';
 
 const Navbar = () => {
@@ -64,7 +65,7 @@ const Navbar = () => {
 
       <nav className="max-w-[1280px] h-full mx-auto px-lg flex items-center justify-between relative z-10">
         <Link to='/' className="relative z-50 text-[clamp(1.25rem,4vw,1.75rem)] font-extrabold bg-gradient-brand bg-clip-text text-transparent opacity-100 visible hover:brightness-110 transition-all duration-base" id='navbar-brand'>
-         //// Kreativ_ Sahara
+         {'//// Kreativ_ Sahara'}
         </Link>
 
         {/* Hamburger — visible on mobile only (md:hidden) */}
@@ -93,7 +94,7 @@ const Navbar = () => {
             <Link to='/home' id='nav-link-home' className="text-text-primary text-xl md:text-base font-medium transition-all duration-base hover:text-accent-primary">Home</Link>
           </li>
           <li className="w-full md:w-auto text-center py-md md:py-0 border-b border-white/[0.03] md:border-0">
-            <Link to='/playground' id='nav-link-playground' className="text-text-primary text-xl md:text-base font-medium transition-all duration-base hover:text-accent-primary">Playground</Link>
+            <Link to='/playground' id='nav-link-playground' onMouseEnter={() => preloadRoute('/playground')} onFocus={() => preloadRoute('/playground')} className="text-text-primary text-xl md:text-base font-medium transition-all duration-base hover:text-accent-primary">Playground</Link>
           </li>
           <li className="w-full md:w-auto text-center py-md md:py-0 border-b border-white/[0.03] md:border-0">
             <Link to='/about' id='nav-link-about' className="text-text-primary text-xl md:text-base font-medium transition-all duration-base hover:text-accent-primary">About</Link>

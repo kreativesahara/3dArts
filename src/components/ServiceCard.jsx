@@ -1,8 +1,16 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { motion } from 'framer-motion';
 
-const ServiceCard = ({ title, description, image }) => {
+const prefersReducedMotion = () =>
+  typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+/**
+ * `media` = { webm, mp4, poster } for a looping clip (much lighter than a GIF),
+ * or pass a plain `image` URL.
+ */
+const ServiceCard = ({ title, description, image, media }) => {
   const [tilt, setTilt] = useState({ x: 0, y: 0 });
+  const [reducedMotion] = useState(prefersReducedMotion);
 
   const handleMouseMove = (e) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -35,11 +43,28 @@ const ServiceCard = ({ title, description, image }) => {
         
         {/* 2:1 Ratio — Image Content */}
         <div className="relative w-full h-64 sm:h-80 overflow-hidden border-b border-white/[0.05]">
-          <img 
-            src={image} 
-            alt={`${title} showcase image`} 
-            className="w-full h-full object-cover sm:max-md:object-scale-down transform transition-transform duration-slow group-hover:scale-110" 
-          />
+          {media ? (
+            <video
+              className="w-full h-full object-cover sm:max-md:object-scale-down transform transition-transform duration-slow group-hover:scale-110"
+              poster={media.poster}
+              autoPlay={!reducedMotion}
+              loop
+              muted
+              playsInline
+              preload={reducedMotion ? 'none' : 'metadata'}
+              aria-label={`${title} showcase animation`}
+            >
+              <source src={media.webm} type="video/webm" />
+              <source src={media.mp4} type="video/mp4" />
+            </video>
+          ) : (
+            <img
+              src={image}
+              alt={`${title} showcase image`}
+              loading="lazy"
+              className="w-full h-full object-cover sm:max-md:object-scale-down transform transition-transform duration-slow group-hover:scale-110"
+            />
+          )}
           {/* Subtle overlay */}
           <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#0a0a0f] to-transparent pointer-events-none z-10" />
         </div>

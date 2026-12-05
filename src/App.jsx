@@ -1,14 +1,21 @@
-import React, { useRef, useEffect, useState, useMemo } from 'react';
+import { lazy, Suspense, useRef, useEffect, useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { motion, useInView, useAnimation } from 'framer-motion';
+import { motion, useInView } from 'framer-motion';
 import Navbar from './components/navbar/Navbar';
 import Footer from './components/Footer';
-import HeaderImage from './assets/animateone.gif';
+import ShowcaseWebm from './assets/animateone.webm';
+import ShowcaseMp4 from './assets/animateone.mp4';
+import ShowcasePoster from './assets/animateone-poster.webp';
+
+const SHOWCASE_MEDIA = { webm: ShowcaseWebm, mp4: ShowcaseMp4, poster: ShowcasePoster };
 import Clock from './components/clock/Clock';
 import ServiceCard from './components/ServiceCard';
 import { TypewriterCursor, LaserTypewriter } from './components/TextEffects';
 import CustomPointer from './components/CustomPointer';
-import InteractiveBackground from './components/InteractiveBackground';
+import { preloadRoute } from './routes/pages';
+
+// three.js is heavy; the hero background loads after first paint.
+const InteractiveBackground = lazy(() => import('./components/InteractiveBackground'));
 import servicesData from '../data/services.json';
 
 import Lenis from 'lenis';
@@ -188,20 +195,25 @@ function App() {
   };
 
   useEffect(() => {
+    // Respect users who ask for less motion: native scrolling only.
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return undefined;
+
     const lenis = new Lenis({
       duration: 1.2,
       easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
-      smooth: true,
-      smoothTouch: false,
+      smoothWheel: true,
+      syncTouch: false,
     });
 
+    let rafId;
     function raf(time) {
       lenis.raf(time);
-      requestAnimationFrame(raf);
+      rafId = requestAnimationFrame(raf);
     }
-    requestAnimationFrame(raf);
+    rafId = requestAnimationFrame(raf);
 
     return () => {
+      cancelAnimationFrame(rafId); // previously leaked a rAF loop per visit
       lenis.destroy();
     };
   }, []);
@@ -322,6 +334,8 @@ function App() {
             <Link
               to="/playground"
               id="hero-cta-playground"
+              onMouseEnter={() => preloadRoute('/playground')}
+              onFocus={() => preloadRoute('/playground')}
               className="group relative px-8 py-3.5 rounded-full bg-gradient-to-r from-accent-primary to-accent-secondary text-white font-semibold text-sm tracking-wide shadow-glow hover:shadow-[0_0_40px_rgba(108,99,255,0.5)] transition-all duration-base hover:scale-105 overflow-hidden"
             >
               <span className="relative z-10">Enter Playground →</span>
@@ -351,7 +365,7 @@ function App() {
           WRAPPER FOR 3D BACKGROUND (Covers Sec 2 to Sec 6)
           ══════════════════════════════════════════════════════ */}
       <div className="relative">
-        <InteractiveBackground />
+        <Suspense fallback={null}><InteractiveBackground /></Suspense>
 
         {/* ══════════════════════════════════════════════════════
             § 2 — ABOUT STRIP  (stat counters + clock)
@@ -466,7 +480,7 @@ function App() {
               <ServiceCard
                 title={service.title}
                 description={service.description}
-                image={HeaderImage}
+                media={SHOWCASE_MEDIA}
               />
             </RevealSection>
           ))}
@@ -507,6 +521,8 @@ function App() {
             <Link
               to="/playground"
               id="cta-launch-playground"
+              onMouseEnter={() => preloadRoute('/playground')}
+              onFocus={() => preloadRoute('/playground')}
               className="group relative mt-2 px-10 py-4 rounded-full bg-gradient-to-r from-accent-primary to-accent-secondary text-white font-bold text-base tracking-wide shadow-glow hover:shadow-[0_0_60px_rgba(108,99,255,0.6)] transition-all duration-base hover:scale-105 overflow-hidden"
             >
               <span className="relative z-10 flex items-center gap-2">

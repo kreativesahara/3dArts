@@ -1,7 +1,8 @@
-import React, { useState, useEffect, useRef } from 'react';
+import { Suspense, useState, useEffect, useRef } from 'react';
 import { useOutlet, useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import PageLoader from './PageLoader';
+import { preloadRoute } from '../routes/pages';
 
 const Layout = () => {
   const location = useLocation();
@@ -25,6 +26,9 @@ const Layout = () => {
     // If the URL changed but we haven't started the loader sequence yet
     if (location.pathname !== activeKey && activeKey !== 'loader') {
       setActiveKey('loader');
+      // Use the transition time to fetch the next page's code (and,
+      // for the playground, start streaming the car model).
+      preloadRoute(location.pathname, { assets: true });
       
       // Clear any existing timer just in case
       if (timerRef.current) clearTimeout(timerRef.current);
@@ -87,7 +91,7 @@ const Layout = () => {
             variants={pageVariants}
             style={{ transformOrigin: 'left center', width: '100%', minHeight: '100vh' }}
           >
-            {frozenOutlet}
+            <Suspense fallback={<PageLoader />}>{frozenOutlet}</Suspense>
           </motion.div>
         )}
       </AnimatePresence>

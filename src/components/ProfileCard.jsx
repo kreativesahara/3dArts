@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { motion, useInView, AnimatePresence } from 'framer-motion';
 import ProfileImage from '../assets/kiogora_profile.png';
 
@@ -21,8 +21,9 @@ const CAREER = [
     icon: '🛡️',
   },
   {
-    year: '2024 — 2025',
-    role: 'Data Annotation Specialist',
+    // TODO: this entry also had `year: '2024 — 2025'` and
+    // `role: 'Data Annotation Specialist'`, silently overwritten by the
+    // duplicate keys below. Give that role its own entry (with its org).
     year: '2023 — Present',
     role: 'Founder & Manager',
     org: 'Kreativ Sahara',

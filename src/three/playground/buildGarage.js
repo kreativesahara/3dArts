@@ -1,37 +1,36 @@
 import * as THREE from 'three';
 import { Reflector } from 'three/examples/jsm/objects/Reflector';
 
+/* ── Room dimensions (shared with physics + camera) ─────────── */
+export const GARAGE = {
+  width: 18,   // x
+  depth: 22,   // z
+  height: 7,   // y
+  floorY: -0.5,
+};
+
 /* ─────────────────────────────────────────────────────────────
-   Builds the garage environment (walls, floor, ceiling,
-   lights, props) — all procedural Three.js geometry.
+   Builds the garage environment (walls, floor, ceiling, props)
+   — all procedural Three.js geometry.
+
+   Returns handles other systems animate or collide with. GPU
+   resources are freed by disposing the whole scene graph.
    ───────────────────────────────────────────────────────────── */
 export default function buildGarage(scene) {
-  const assets = []; // keep refs for cleanup
+  const assets = [];
+  let disposed = false;
 
   // ── Dimensions ──────────────────────────────────────────────
-  const W = 18;  // width  (x)
-  const D = 22;  // depth  (z)
-  const H = 7;   // height (y)
-  const floorY = -0.5;
+  const W = GARAGE.width;
+  const D = GARAGE.depth;
+  const H = GARAGE.height;
+  const floorY = GARAGE.floorY;
 
   // ── Materials ───────────────────────────────────────────────
-  const concreteMat = new THREE.MeshStandardMaterial({
-    color: 0x1a1a24,
-    roughness: 0.92,
-    metalness: 0.05,
-  });
-
   const wallMat = new THREE.MeshStandardMaterial({
     color: 0x14141e,
     roughness: 0.95,
     metalness: 0.02,
-  });
-
-  const ceilingMat = new THREE.MeshStandardMaterial({
-    color: 0x0e0e16,
-    roughness: 1,
-    metalness: 0,
-    side: THREE.BackSide,
   });
 
   const accentMat = new THREE.MeshStandardMaterial({
@@ -191,7 +190,7 @@ export default function buildGarage(scene) {
   // Draw immediately (fallback font), then re-draw once Michroma loads
   drawSignText();
   document.fonts.ready.then(() => {
-    drawSignText();
+    if (!disposed) drawSignText();
   });
 
   // ── Side Walls ─────────────────────────────────────────────
@@ -254,6 +253,9 @@ export default function buildGarage(scene) {
     { x:  3, z:  3 },
   ];
 
+  const bracketGeo = new THREE.BoxGeometry(6.4, 0.08, 0.3);
+  const bracketMat = new THREE.MeshStandardMaterial({ color: 0x222233, roughness: 0.8 });
+
   tubePositions.forEach(({ x, z }) => {
     const tube = new THREE.Mesh(tubeGeo, tubeMat);
     tube.rotation.z = Math.PI / 2;
@@ -262,8 +264,6 @@ export default function buildGarage(scene) {
     assets.push(tube);
 
     // Housing bracket
-    const bracketGeo = new THREE.BoxGeometry(6.4, 0.08, 0.3);
-    const bracketMat = new THREE.MeshStandardMaterial({ color: 0x222233, roughness: 0.8 });
     const bracket = new THREE.Mesh(bracketGeo, bracketMat);
     bracket.position.set(x, floorY + H - 0.06, z);
     scene.add(bracket);
@@ -347,9 +347,9 @@ export default function buildGarage(scene) {
   assets.push(benchTop);
 
   // Legs
+  const legGeo = new THREE.BoxGeometry(0.1, 1.6, 0.1);
+  const legMat = new THREE.MeshStandardMaterial({ color: 0x333344, roughness: 0.6, metalness: 0.3 });
   [[-8.3, -D / 2 + 0.5], [-8.3, -D / 2 + 1.9], [-4.7, -D / 2 + 0.5], [-4.7, -D / 2 + 1.9]].forEach(([x, z]) => {
-    const legGeo = new THREE.BoxGeometry(0.1, 1.6, 0.1);
-    const legMat = new THREE.MeshStandardMaterial({ color: 0x333344, roughness: 0.6, metalness: 0.3 });
     const leg = new THREE.Mesh(legGeo, legMat);
     leg.position.set(x, floorY + 0.8, z);
     scene.add(leg);
@@ -383,8 +383,8 @@ export default function buildGarage(scene) {
 
   // ── Tire Stack (right side) ────────────────────────────────
   const tireMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.95, metalness: 0.02 });
+  const tireGeo = new THREE.TorusGeometry(0.38, 0.18, 12, 24);
   [0, 0.5, 1.0].forEach((yOff) => {
-    const tireGeo = new THREE.TorusGeometry(0.38, 0.18, 12, 24);
     const tire = new THREE.Mesh(tireGeo, tireMat);
     tire.rotation.x = Math.PI / 2;
     tire.position.set(7.5, floorY + 0.2 + yOff, 3);
@@ -392,5 +392,24 @@ export default function buildGarage(scene) {
     assets.push(tire);
   });
 
-  return assets;
+  // ── Collision data (XZ footprints, world units) ─────────────
+  const bounds = { halfW: W / 2, halfD: D / 2, floorY, ceilingY: floorY + H };
+  const obstacles = [
+    { minX: -8.6, maxX: -4.4, minZ: -D / 2, maxZ: -D / 2 + 2.0 },          // workbench
+    { minX: 6.5, maxX: 8.4, minZ: -D / 2 + 1.0, maxZ: -D / 2 + 2.7 },      // oil drums
+    { minX: 6.9, maxX: 8.1, minZ: 2.4, maxZ: 3.6 },                        // tyre stack
+  ];
+
+  return {
+    assets,
+    bounds,
+    obstacles,
+    shadowPlane,
+    shadowOpacity: shadowPlaneMat.opacity,
+    tubeMaterial: tubeMat,
+    tubeEmissive: tubeMat.emissiveIntensity,
+    dispose() {
+      disposed = true;
+    },
+  };
 }

@@ -1,4 +1,4 @@
-import React, { useRef, useEffect } from 'react';
+import { useRef, useEffect } from 'react';
 import * as THREE from 'three';
 
 /* ─────────────────────────────────────────────────────────────
@@ -98,8 +98,15 @@ const InteractiveBackground = () => {
     if (!mount) return;
 
     /* ── Renderer ── */
-    const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let renderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'low-power' });
+    } catch {
+      return undefined; // purely decorative — skip silently without WebGL
+    }
+    // A soft background doesn't need retina resolution.
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     renderer.setSize(mount.clientWidth, mount.clientHeight);
     renderer.setClearColor(0x000000, 0);
     mount.appendChild(renderer.domElement);
@@ -265,6 +272,7 @@ const InteractiveBackground = () => {
       camera.aspect = mount.clientWidth / mount.clientHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(mount.clientWidth, mount.clientHeight);
+      if (reducedMotion) renderer.render(scene, camera);
     };
     window.addEventListener('resize', onResize);
 
@@ -285,14 +293,37 @@ const InteractiveBackground = () => {
     const camBase = new THREE.Vector3(0, 18, 28);
     const camTarget = new THREE.Vector3();
 
+    // Only animate while the hero is on screen and the tab is visible.
+    let onScreen = true;
+    const io = new IntersectionObserver(([entry]) => {
+      onScreen = entry.isIntersecting;
+      if (onScreen) start();
+    });
+    io.observe(mount);
+    const onVisibility = () => !document.hidden && start();
+    document.addEventListener('visibilitychange', onVisibility);
+
+    const start = () => {
+      if (raf == null && !reducedMotion) {
+        clock.getDelta(); // don't count the paused time
+        raf = requestAnimationFrame(animate);
+      }
+    };
+
     const animate = () => {
+      if (!onScreen || document.hidden) {
+        raf = null;
+        return;
+      }
       raf = requestAnimationFrame(animate);
-      const t = clock.getElapsedTime();
+      const dt = Math.min(clock.getDelta(), 1 / 20);
+      const t = clock.elapsedTime;
+      const k = (lambda) => 1 - Math.exp(-lambda * dt); // frame-rate independent easing
 
       // Smooth mouse
-      mouse.x += (rawMouse.x - mouse.x) * 0.06;
-      mouse.y += (rawMouse.y - mouse.y) * 0.06;
-      mouseStrength += (0 - mouseStrength) * 0.04; // decay when still
+      mouse.x += (rawMouse.x - mouse.x) * k(3.7);
+      mouse.y += (rawMouse.y - mouse.y) * k(3.7);
+      mouseStrength += (0 - mouseStrength) * k(2.4); // decay when still
 
       // Update grid shader uniforms
       gridUniforms.uTime.value          = t;
@@ -306,7 +337,7 @@ const InteractiveBackground = () => {
         camBase.y - mouse.y * 1.5 - scrollFactor * 4.0, // Camera moves down
         camBase.z - scrollFactor * 8.0                  // Camera flies forward
       );
-      camera.position.lerp(camTarget, 0.04);
+      camera.position.lerp(camTarget, k(2.4));
       camera.lookAt(0, scrollFactor * 2.0, 0); // Tilt camera slightly up as we go down
 
       // Stars slow rotation
@@ -317,17 +348,24 @@ const InteractiveBackground = () => {
       floaters.forEach(({ mesh, speed, offset, floatAmp, baseY, rotAxis }) => {
         mesh.position.y = baseY + Math.sin(t * speed + offset) * floatAmp;
         // Drift toward mouse subtly
-        mesh.position.x += (mouse.x * 2 - mesh.position.x) * 0.002;
-        mesh.rotateOnAxis(rotAxis, 0.005);
+        mesh.position.x += (mouse.x * 2 - mesh.position.x) * k(0.12);
+        mesh.rotateOnAxis(rotAxis, 0.3 * dt);
       });
 
       renderer.render(scene, camera);
     };
 
-    animate();
+    if (reducedMotion) {
+      clock.getDelta();
+      renderer.render(scene, camera); // single static frame
+    } else {
+      start();
+    }
 
     /* ── Cleanup ── */
     return () => {
+      io.disconnect();
+      document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('scroll', onScroll);
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('resize', onResize);

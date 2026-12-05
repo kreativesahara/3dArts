@@ -1,4 +1,4 @@
-import React from 'react';
+import { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 
 /* ── Shared arc gauge ──────────────────────────────────────────
@@ -80,8 +80,16 @@ const Gauge = ({ value, arcColor, needleAngle, topLabel, bottomLabel }) => (
   </div>
 );
 
-/* speedRatio: 0.0 → 1.0 */
-const PlaygroundHUD = ({ isLoaded, speedRatio = 0 }) => {
+/* Subscribes to the scene's speed directly so only the HUD re-renders
+   while driving (not the whole Playground tree every frame). */
+const PlaygroundHUD = ({ isLoaded, api }) => {
+  const [speedRatio, setSpeedRatio] = useState(0);
+
+  useEffect(() => {
+    if (!isLoaded) return undefined;
+    return api.current.subscribeSpeed(setSpeedRatio);
+  }, [api, isLoaded]);
+
   const displayMph = Math.round(speedRatio * 188);
   const rpmRatio   = Math.pow(speedRatio, 0.7);
   const displayRpm = Math.round(rpmRatio * 8000);
@@ -141,11 +149,11 @@ const PlaygroundHUD = ({ isLoaded, speedRatio = 0 }) => {
 
           {/* Hint strip */}
           <div className="mt-2 flex items-center gap-3 text-[10px] text-white/25 font-mono px-1">
-            <span>⌨ WASD</span>
+            <span>⌨ WASD / Arrows</span>
             <span>·</span>
-            <span>🖱 Orbit</span>
+            <span>🖱 Drag to orbit</span>
             <span>·</span>
-            <span>⚙ Scroll</span>
+            <span>Scroll to zoom</span>
           </div>
         </motion.div>
       )}
