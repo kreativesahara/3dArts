@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { ENGINE } from '../../three/playground/engineModel';
 
 /* ── Shared arc gauge ──────────────────────────────────────────
    Geometry (all values in viewBox units):
@@ -206,7 +207,7 @@ const PlaygroundHUD = ({ isLoaded, api }) => {
   };
 
   const { speedRatio, rpm, gear } = telemetry;
-  const displayMph = Math.round(speedRatio * 188);
+  const displayMph = Math.round(speedRatio * ENGINE.maxMph);
   const rpmRatio = Math.min(1, rpm / LIMITER);
   const speedNeedle = -135 + speedRatio * 270;
   const rpmNeedle = -135 + rpmRatio * 270;

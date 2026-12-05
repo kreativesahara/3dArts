@@ -14,6 +14,7 @@ import { createPostProcessing } from './postprocessing';
 import { createEngineModel } from './engineModel';
 import { createAudioContext, createEngineSound } from './engineSound';
 import { createExhaustFx } from './exhaustFx';
+import { createCollisionFx } from './collisionFx';
 import { createCarElectrics, createElectricLights } from './carElectrics';
 import { disposeObject } from './disposeObject';
 import { clamp, easeInOutSine, isMobileViewport, prefersReducedMotion } from './math';
@@ -139,7 +140,7 @@ export default function useGarageScene(options = {}) {
     const aerodrome = buildAerodrome(scene);
     const lights = buildLighting(scene);
     const carLights = createElectricLights(scene); // before any compile: fixed light count
-    const post = createPostProcessing(renderer, scene, camera, { msaa: isMobile ? 0 : 4 });
+    const post = createPostProcessing(renderer, scene, camera, { msaa: isMobile ? 0 : 2 });
     const lighting = createLightingDirector({ lights, scene, bloomPass: post.bloom, garage });
     lighting.setMode('neon', { instant: true });
 
@@ -184,7 +185,7 @@ export default function useGarageScene(options = {}) {
     }
 
     // ── Sizing (with a simple adaptive-resolution governor) ───
-    let pixelRatio = Math.min(window.devicePixelRatio, isMobile ? 1.5 : 2);
+    let pixelRatio = Math.min(window.devicePixelRatio || 1, isMobile ? 1.25 : 1.5);
     const resize = () => {
       const w = canvas.clientWidth || window.innerWidth;
       const h = canvas.clientHeight || window.innerHeight;
@@ -205,6 +206,7 @@ export default function useGarageScene(options = {}) {
     const reveal = { t: 0, done: false };
     const paint = { from: new THREE.Color(), to: new THREE.Color(), now: new THREE.Color(), t: 1 };
     let exhaust = null;
+    let collisionFx = null;
     let electrics = null;
     let electricsState = null;
     const electricsListeners = new Set();
@@ -374,6 +376,12 @@ export default function useGarageScene(options = {}) {
         });
         scene.add(car.rig);
         exhaust = createExhaustFx(car, { scene, renderer, camera, maxParticles: isMobile ? 90 : 180 });
+        collisionFx = createCollisionFx(scene, {
+          renderer,
+          camera,
+          floorY: garage.bounds.floorY,
+          maxSparks: isMobile ? 70 : 140,
+        });
         electrics = createCarElectrics(car, carLights, {
           reducedMotion,
           onSound: (name) => {
@@ -439,7 +447,7 @@ export default function useGarageScene(options = {}) {
       telemetryListeners.forEach((fn) => fn(t));
     }
 
-    function updateEngine(dt, keys, speedRatio, driving) {
+    function updateEngine(dt, keys, speedRatio, driving, scrape = 0) {
       if (driving && !engine.running) engine.start();
       else if (!driving && engine.running) engine.stop();
 
@@ -464,6 +472,7 @@ export default function useGarageScene(options = {}) {
           speedRatio,
           distance: camera.position.distanceTo(car.rig.position),
           pan: projected.z < 1 ? projected.x : 0,
+          scrape,
         });
       }
     }
@@ -479,8 +488,12 @@ export default function useGarageScene(options = {}) {
       if (car) {
         updateReveal(dt, elapsed);
 
-        const outdoor = clamp((car.rig.position.z - 8) / 10, 0, 1);
+        const outsideZ = clamp((car.rig.position.z - 8) / 10, 0, 1);
+        const outsideX = clamp((Math.abs(car.rig.position.x) - 9) / 6, 0, 1);
+        const outdoor = Math.max(outsideZ, outsideX);
         lighting.setOutdoorMix(outdoor, { instant: reducedMotion });
+        // Skip the garage floor reflector pass once the car has exited outdoors.
+        garage.reflector.visible = outdoor < 0.85;
         if (outdoor > 0.6 && !autoHeadlightsDone) {
           autoHeadlightsDone = true;
           if (electricsState?.lights === 'off') electrics.setLights('low');
@@ -506,12 +519,24 @@ export default function useGarageScene(options = {}) {
           : NO_INPUT;
         // Rock uses last frame's engine state; the engine needs this frame's speed.
         const result = controller.update(dt, keys, engineState, { rock: !reducedMotion });
-        if (result.impact > 0.05) cameraRig.addTrauma(0.25 + result.impact * 0.6);
+        const col = result.collision;
+        if (col) {
+          if (col.impact > 0.05) {
+            cameraRig.addTrauma(0.28 + col.impact * 0.65);
+            collisionFx?.emitImpact(col);
+            audio?.playCollision(col.impact, col.surface);
+          }
+          if (col.scrape > 0.04) {
+            cameraRig.addTrauma(Math.min(0.16, col.scrape * 0.05));
+            collisionFx?.emitScrape(col, dt);
+          }
+        }
+        collisionFx?.update(dt);
         if (result.moving) {
           lights.followTarget(car.rig.position);
           renderer.shadowMap.needsUpdate = true;
         }
-        updateEngine(dt, keys, result.speedRatio, driving);
+        updateEngine(dt, keys, result.speedRatio, driving, col?.scrape ?? 0);
         const elec = electrics.update(dt, {
           driving,
           keys,
@@ -528,11 +553,11 @@ export default function useGarageScene(options = {}) {
       post.render(dt);
       cameraRig.removeShake();
 
-      // Adaptive resolution: if we're consistently under ~40 fps,
-      // step the pixel ratio down (never below 1).
-      slowTime = dt > 1 / 40 ? slowTime + dt : Math.max(0, slowTime - dt * 0.5);
-      if (slowTime > 2 && pixelRatio > 1) {
-        pixelRatio = Math.max(1, pixelRatio - 0.25);
+      // Adaptive resolution: if we're consistently under ~45 fps,
+      // step the pixel ratio down to keep motion smooth.
+      slowTime = dt > 1 / 45 ? slowTime + dt : Math.max(0, slowTime - dt * 0.5);
+      if (slowTime > 1.0 && pixelRatio > 0.85) {
+        pixelRatio = Math.max(0.85, pixelRatio - 0.2);
         slowTime = 0;
         resize();
       }
@@ -554,6 +579,7 @@ export default function useGarageScene(options = {}) {
       audio?.dispose();
 
       exhaust?.dispose();
+      collisionFx?.dispose();
       if (car) {
         scene.remove(car.rig);
         car.dispose();

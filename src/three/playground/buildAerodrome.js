@@ -89,11 +89,11 @@ function createAsphaltTextures() {
   const map = new THREE.CanvasTexture(diffCanvas);
   map.colorSpace = THREE.SRGBColorSpace;
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
-  map.anisotropy = 8;
+  map.anisotropy = 4;
 
   const roughnessMap = new THREE.CanvasTexture(roughCanvas);
   roughnessMap.wrapS = roughnessMap.wrapT = THREE.RepeatWrapping;
-  roughnessMap.anisotropy = 8;
+  roughnessMap.anisotropy = 4;
 
   return { map, roughnessMap };
 }
@@ -341,6 +341,139 @@ function createWindsock(x, z, floorY) {
   return { group, sockPivot, segments };
 }
 
+/** Build instanced galvanized W-beam guardrails along polyline runs. */
+function buildGuardrails(scene, runs, floorY) {
+  const posts = [];
+  const rails = [];
+  const reflectors = [];
+
+  for (const pts of runs) {
+    for (let i = 0; i < pts.length; i++) {
+      posts.push(pts[i]);
+      if (i > 0) {
+        const [x1, z1] = pts[i - 1];
+        const [x2, z2] = pts[i];
+        const dx = x2 - x1;
+        const dz = z2 - z1;
+        const len = Math.hypot(dx, dz);
+        if (len > 0.05) {
+          const angle = Math.atan2(-dz, dx);
+          rails.push({ mx: (x1 + x2) / 2, mz: (z1 + z2) / 2, len, angle });
+          if (i % 2 === 0) reflectors.push({ x: x2, z: z2, angle });
+        }
+      }
+    }
+  }
+
+  const postMat = new THREE.MeshStandardMaterial({ color: 0x3a4152, roughness: 0.55, metalness: 0.65 });
+  const railMat = new THREE.MeshStandardMaterial({ color: 0x8b95a8, roughness: 0.42, metalness: 0.72 });
+  const reflMat = new THREE.MeshStandardMaterial({
+    color: 0xfbbf24,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 1.4,
+    roughness: 0.25,
+  });
+
+  const dummy = new THREE.Object3D();
+  const postInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.11, 0.78, 0.11), postMat, posts.length);
+  posts.forEach(([px, pz], idx) => {
+    dummy.position.set(px, floorY + 0.39, pz);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    postInst.setMatrixAt(idx, dummy.matrix);
+  });
+  postInst.instanceMatrix.needsUpdate = true;
+  postInst.matrixAutoUpdate = false;
+  scene.add(postInst);
+
+  const railInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.24, 0.08), railMat, rails.length);
+  rails.forEach(({ mx, mz, len, angle }, idx) => {
+    dummy.position.set(mx, floorY + 0.54, mz);
+    dummy.rotation.set(0, angle, 0);
+    dummy.scale.set(len + 0.04, 1, 1);
+    dummy.updateMatrix();
+    railInst.setMatrixAt(idx, dummy.matrix);
+  });
+  railInst.instanceMatrix.needsUpdate = true;
+  railInst.matrixAutoUpdate = false;
+  scene.add(railInst);
+
+  if (reflectors.length) {
+    const reflInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.08, 0.08, 0.14), reflMat, reflectors.length);
+    reflectors.forEach(({ x, z, angle }, idx) => {
+      dummy.position.set(x, floorY + 0.72, z);
+      dummy.rotation.set(0, angle, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      reflInst.setMatrixAt(idx, dummy.matrix);
+    });
+    reflInst.instanceMatrix.needsUpdate = true;
+    reflInst.matrixAutoUpdate = false;
+    scene.add(reflInst);
+  }
+}
+
+/** Build instanced highway/aerodrome streetlights + instanced ground light pools. */
+function buildStreetlights(scene, poles, floorY, poolMat) {
+  if (!poles.length) return;
+  const poleH = 7.4;
+  const armLen = 2.1;
+
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0x2b3242, roughness: 0.48, metalness: 0.65 });
+  const lampMat = new THREE.MeshStandardMaterial({
+    color: 0xe0f2fe,
+    emissive: 0xcce8ff,
+    emissiveIntensity: 2.8,
+    roughness: 0.2,
+  });
+
+  const dummy = new THREE.Object3D();
+  const poleInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.08, 0.14, poleH, 8), steelMat, poles.length);
+  const armInst = new THREE.InstancedMesh(new THREE.BoxGeometry(armLen, 0.09, 0.09), steelMat, poles.length);
+  const headInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.75, 0.1, 0.34), lampMat, poles.length);
+  const poolInst = new THREE.InstancedMesh(new THREE.PlaneGeometry(16, 16), poolMat, poles.length);
+
+  poles.forEach(({ x, z, yaw }, idx) => {
+    const cos = Math.cos(yaw);
+    const sin = Math.sin(yaw);
+
+    dummy.position.set(x, floorY + poleH / 2, z);
+    dummy.rotation.set(0, yaw, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    poleInst.setMatrixAt(idx, dummy.matrix);
+
+    // Outreach arm tilted slightly upward toward the asphalt
+    dummy.position.set(x + cos * (armLen * 0.45), floorY + poleH + 0.12, z - sin * (armLen * 0.45));
+    dummy.rotation.set(0, yaw, 0.14);
+    dummy.updateMatrix();
+    armInst.setMatrixAt(idx, dummy.matrix);
+
+    const hx = x + cos * (armLen * 0.92);
+    const hz = z - sin * (armLen * 0.92);
+    dummy.position.set(hx, floorY + poleH + 0.24, hz);
+    dummy.rotation.set(0, yaw, 0);
+    dummy.updateMatrix();
+    headInst.setMatrixAt(idx, dummy.matrix);
+
+    dummy.position.set(hx, floorY + 0.013, hz);
+    dummy.rotation.set(-Math.PI / 2, 0, 0);
+    dummy.updateMatrix();
+    poolInst.setMatrixAt(idx, dummy.matrix);
+  });
+
+  poleInst.instanceMatrix.needsUpdate = true;
+  armInst.instanceMatrix.needsUpdate = true;
+  headInst.instanceMatrix.needsUpdate = true;
+  poolInst.instanceMatrix.needsUpdate = true;
+  poleInst.matrixAutoUpdate = false;
+  armInst.matrixAutoUpdate = false;
+  headInst.matrixAutoUpdate = false;
+  poolInst.matrixAutoUpdate = false;
+  scene.add(poleInst, armInst, headInst, poolInst);
+}
+
 export default function buildAerodrome(scene) {
   const { floorY, garageZ, apronHalfW, runwayHalfW, loopCx, zStart, zEnd, loopRadius, taxiHalfW } =
     AERODROME;
@@ -355,15 +488,15 @@ export default function buildAerodrome(scene) {
 
   // ── 1. Surrounding Airfield Turf Ground ─────────────────────
   const turfGeo = new THREE.PlaneGeometry(700, 700);
-  const turfMat = new THREE.MeshStandardMaterial({
+  const turfMat = new THREE.MeshLambertMaterial({
     map: createTurfTexture(),
-    roughness: 0.96,
-    metalness: 0.0,
   });
   const turf = new THREE.Mesh(turfGeo, turfMat);
   turf.rotation.x = -Math.PI / 2;
   turf.position.set(40, floorY - 0.03, 130);
   turf.receiveShadow = true;
+  turf.updateMatrix();
+  turf.matrixAutoUpdate = false;
   scene.add(turf);
 
   // ── 2. Asphalt Surfaces (Apron, Runway, Taxiway Loop) ───────
@@ -374,6 +507,8 @@ export default function buildAerodrome(scene) {
     mesh.rotation.x = -Math.PI / 2;
     mesh.position.set(x, floorY + yOffset, z);
     mesh.receiveShadow = true;
+    mesh.updateMatrix();
+    mesh.matrixAutoUpdate = false;
     scene.add(mesh);
     return mesh;
   };
@@ -399,6 +534,8 @@ export default function buildAerodrome(scene) {
   bottomCurve.rotation.x = -Math.PI / 2;
   bottomCurve.position.set(loopCx, floorY + 0.0015, zStart);
   bottomCurve.receiveShadow = true;
+  bottomCurve.updateMatrix();
+  bottomCurve.matrixAutoUpdate = false;
   scene.add(bottomCurve);
 
   const topCurveGeo = new THREE.RingGeometry(innerR, outerR, 56, 1, Math.PI, Math.PI);
@@ -407,32 +544,28 @@ export default function buildAerodrome(scene) {
   topCurve.rotation.x = -Math.PI / 2;
   topCurve.position.set(loopCx, floorY + 0.0015, zEnd);
   topCurve.receiveShadow = true;
+  topCurve.updateMatrix();
+  topCurve.matrixAutoUpdate = false;
   scene.add(topCurve);
 
   // ── 3. Aviation Runway & Taxiway Paint Markings ─────────────
-  const whitePaintMat = new THREE.MeshStandardMaterial({
+  const whitePaintMat = new THREE.MeshLambertMaterial({
     color: 0xe6ebf2,
-    roughness: 0.72,
-    metalness: 0.02,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   });
-  const yellowPaintMat = new THREE.MeshStandardMaterial({
+  const yellowPaintMat = new THREE.MeshLambertMaterial({
     color: 0xfacc15,
-    roughness: 0.65,
-    metalness: 0.05,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   });
 
+  const whiteStripes = [];
+  const yellowStripes = [];
   const addStripe = (w, d, x, z, mat, yOffset = 0.009) => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat);
-    m.rotation.x = -Math.PI / 2;
-    m.position.set(x, floorY + yOffset, z);
-    m.receiveShadow = true;
-    scene.add(m);
+    (mat === yellowPaintMat ? yellowStripes : whiteStripes).push({ w, d, x, z, yOffset });
   };
 
   // Yellow taxiway lead-in line from hangar doorway to runway start
@@ -455,10 +588,9 @@ export default function buildAerodrome(scene) {
     const tex = createRunwayNumberTexture(label);
     const mesh = new THREE.Mesh(
       new THREE.PlaneGeometry(6.5, 6.5),
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshLambertMaterial({
         map: tex,
         transparent: true,
-        roughness: 0.75,
         depthWrite: false,
         polygonOffset: true,
         polygonOffsetFactor: -3,
@@ -468,6 +600,8 @@ export default function buildAerodrome(scene) {
     mesh.rotation.z = rotY;
     mesh.position.set(0, floorY + 0.011, zPos);
     mesh.receiveShadow = true;
+    mesh.updateMatrix();
+    mesh.matrixAutoUpdate = false;
     scene.add(mesh);
   };
   addRunwayNumber('09', zStart + 18, 0);
@@ -488,16 +622,39 @@ export default function buildAerodrome(scene) {
   // Yellow perimeter taxiway centerline (backstretch + both curves)
   addStripe(0.24, runwayLen, loopCx + loopRadius, zStart + runwayLen / 2, yellowPaintMat, 0.008);
 
+  const flushStripes = (list, mat) => {
+    if (!list.length) return;
+    const inst = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), mat, list.length);
+    const mDummy = new THREE.Object3D();
+    list.forEach(({ w, d, x, z, yOffset }, idx) => {
+      mDummy.position.set(x, floorY + yOffset, z);
+      mDummy.rotation.set(-Math.PI / 2, 0, 0);
+      mDummy.scale.set(w, d, 1);
+      mDummy.updateMatrix();
+      inst.setMatrixAt(idx, mDummy.matrix);
+    });
+    inst.instanceMatrix.needsUpdate = true;
+    inst.receiveShadow = true;
+    inst.matrixAutoUpdate = false;
+    scene.add(inst);
+  };
+  flushStripes(whiteStripes, whitePaintMat);
+  flushStripes(yellowStripes, yellowPaintMat);
+
   const taxiCurveCenterGeo = (thetaStart, thetaLen) =>
     new THREE.RingGeometry(loopRadius - 0.13, loopRadius + 0.13, 56, 1, thetaStart, thetaLen);
   const bottomYellow = new THREE.Mesh(taxiCurveCenterGeo(0, Math.PI), yellowPaintMat);
   bottomYellow.rotation.x = -Math.PI / 2;
   bottomYellow.position.set(loopCx, floorY + 0.008, zStart);
+  bottomYellow.updateMatrix();
+  bottomYellow.matrixAutoUpdate = false;
   scene.add(bottomYellow);
 
   const topYellow = new THREE.Mesh(taxiCurveCenterGeo(Math.PI, Math.PI), yellowPaintMat);
   topYellow.rotation.x = -Math.PI / 2;
   topYellow.position.set(loopCx, floorY + 0.008, zEnd);
+  topYellow.updateMatrix();
+  topYellow.matrixAutoUpdate = false;
   scene.add(topYellow);
 
   // ── 4. Instanced Airfield Edge Lights (zero extra scene lights) ─
@@ -580,6 +737,7 @@ export default function buildAerodrome(scene) {
     baseInst.setMatrixAt(idx, dummy.matrix);
   });
   baseInst.instanceMatrix.needsUpdate = true;
+  baseInst.matrixAutoUpdate = false;
   scene.add(baseInst);
 
   const bulbSpecs = [
@@ -599,6 +757,7 @@ export default function buildAerodrome(scene) {
       inst.setMatrixAt(idx, dummy.matrix);
     });
     inst.instanceMatrix.needsUpdate = true;
+    inst.matrixAutoUpdate = false;
     scene.add(inst);
   }
 
@@ -635,6 +794,75 @@ export default function buildAerodrome(scene) {
     pool.position.set(poolX, floorY + 0.014, poolZ);
     scene.add(pool);
   });
+
+  // ── 5b. Guardrails along Asphalt Road Edges ─────────────────
+  const sampleLine = (x1, z1, x2, z2, step = 5.5) => {
+    const n = Math.max(2, Math.ceil(Math.hypot(x2 - x1, z2 - z1) / step) + 1);
+    const pts = [];
+    for (let i = 0; i < n; i++) {
+      const t = i / (n - 1);
+      pts.push([x1 + (x2 - x1) * t, z1 + (z2 - z1) * t]);
+    }
+    return pts;
+  };
+  const sampleArc = (cx, cz, r, th0, th1, step = 5.5) => {
+    const arcLen = Math.abs(th1 - th0) * r;
+    const n = Math.max(3, Math.ceil(arcLen / step) + 1);
+    const pts = [];
+    for (let i = 0; i < n; i++) {
+      const th = th0 + (th1 - th0) * (i / (n - 1));
+      pts.push([cx + r * Math.cos(th), cz - r * Math.sin(th)]);
+    }
+    return pts;
+  };
+
+  const guardOffset = 0.85;
+  const gInnerR = innerR - guardOffset;
+  const gOuterR = outerR + guardOffset;
+  const mergeMaxTheta = Math.acos((apronHalfW + 1.5 - loopCx) / gOuterR);
+
+  buildGuardrails(
+    scene,
+    [
+      // Left apron & main runway outer guardrail
+      sampleLine(-apronHalfW - guardOffset, garageZ + 2.5, -apronHalfW - guardOffset, zStart - 1.5),
+      sampleLine(-runwayHalfW - guardOffset, zStart + 1.5, -runwayHalfW - guardOffset, zEnd - 1.5),
+      // Right apron short guardrail before merge opening
+      sampleLine(apronHalfW + guardOffset, garageZ + 2.5, apronHalfW + guardOffset, 15.5),
+      // Inner runway guardrail (clear of top/bottom taxiway junctions)
+      sampleLine(runwayHalfW + guardOffset, zStart + 12, runwayHalfW + guardOffset, zEnd - 12),
+      // Backstretch taxiway inner & outer guardrails
+      sampleLine(loopCx + gInnerR, zStart, loopCx + gInnerR, zEnd),
+      sampleLine(loopCx + gOuterR, zStart, loopCx + gOuterR, zEnd),
+      // Top curve inner & outer guardrails
+      sampleArc(loopCx, zEnd, gInnerR, Math.PI + 0.14, Math.PI * 2),
+      sampleArc(loopCx, zEnd, gOuterR, Math.PI + 0.03, Math.PI * 2),
+      // Bottom curve inner & outer guardrails (leaves apron merge open)
+      sampleArc(loopCx, zStart, gInnerR, 0, Math.PI - 0.14),
+      sampleArc(loopCx, zStart, gOuterR, 0, mergeMaxTheta),
+    ],
+    floorY
+  );
+
+  // ── 5c. Streetlights along Asphalt Road ─────────────────────
+  const streetPoles = [];
+  for (const z of [24, 46]) streetPoles.push({ x: -apronHalfW - 1.4, z, yaw: 0 });
+  for (let z = zStart + 14; z <= zEnd - 14; z += 26) {
+    streetPoles.push({ x: -runwayHalfW - 1.5, z, yaw: 0 });
+  }
+  for (let z = zStart + 14; z <= zEnd - 10; z += 30) {
+    streetPoles.push({ x: loopCx + outerR + 1.5, z, yaw: Math.PI });
+  }
+  const lightR = outerR + 1.5;
+  for (let i = 1; i <= 5; i++) {
+    const th = Math.PI + (Math.PI * i) / 6;
+    streetPoles.push({ x: loopCx + lightR * Math.cos(th), z: zEnd - lightR * Math.sin(th), yaw: Math.PI + th });
+  }
+  for (let i = 1; i <= 4; i++) {
+    const th = (mergeMaxTheta - 0.15) * (i / 4.5);
+    streetPoles.push({ x: loopCx + lightR * Math.cos(th), z: zStart - lightR * Math.sin(th), yaw: Math.PI + th });
+  }
+  buildStreetlights(scene, streetPoles, floorY, poolMat);
 
   // ── 6. Airfield Landmarks (Tower, Aux Hangars, Windsock) ────
   const tower = createControlTower(34, 118, floorY);

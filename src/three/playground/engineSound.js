@@ -186,7 +186,79 @@ export function createEngineSound(ctx, { volume = 0.6, random = Math.random } = 
   const popBus = gain(0.9);
   popBus.connect(popHp).connect(distance);
 
+  // Continuous guardrail / wall scrape noise (0 gain unless brushing a surface)
+  const scrapeSrc = node(ctx.createBufferSource());
+  scrapeSrc.buffer = noise;
+  scrapeSrc.loop = true;
+  sources.push(scrapeSrc);
+  const scrapeBp = filter('bandpass', 1400, 1.8);
+  const scrapeGain = gain(0);
+  scrapeSrc.connect(scrapeBp).connect(scrapeGain).connect(distance);
+
   sources.forEach((s) => s.start());
+  let lastCrashAt = -1;
+
+  function playCollision(strength = 0.5, surface = 'guardrail') {
+    if (muted || ctx.state === 'closed') return;
+    const t = ctx.currentTime + 0.002;
+    if (t - lastCrashAt < 0.14) return;
+    lastCrashAt = t;
+    awakeUntil = Math.max(awakeUntil, performance.now() + 1800);
+    syncContext();
+
+    const s = clamp(strength, 0.08, 1);
+    const dur = 0.2 + 0.25 * s;
+
+    // 1. Sub chassis thump
+    const thud = ctx.createOscillator();
+    thud.type = 'triangle';
+    thud.frequency.setValueAtTime(82 + s * 28, t);
+    thud.frequency.exponentialRampToValueAtTime(26, t + 0.22);
+    const thudEnv = ctx.createGain();
+    thudEnv.gain.setValueAtTime(0, t);
+    thudEnv.gain.linearRampToValueAtTime(0.85 * (0.45 + 0.55 * s), t + 0.004);
+    thudEnv.gain.exponentialRampToValueAtTime(0.0005, t + dur);
+    thud.connect(thudEnv).connect(distance);
+    thud.start(t);
+    thud.stop(t + dur + 0.04);
+
+    // 2. Crunch / impact burst
+    const src = ctx.createBufferSource();
+    src.buffer = noise;
+    const crunch = ctx.createBiquadFilter();
+    crunch.type = 'bandpass';
+    crunch.frequency.setValueAtTime(1600 + s * 900, t);
+    crunch.frequency.exponentialRampToValueAtTime(340, t + dur * 0.85);
+    crunch.Q.value = 1.05;
+    const crunchEnv = ctx.createGain();
+    crunchEnv.gain.setValueAtTime(0, t);
+    crunchEnv.gain.linearRampToValueAtTime(0.95 * (0.35 + 0.65 * s), t + 0.003);
+    crunchEnv.gain.exponentialRampToValueAtTime(0.0005, t + dur);
+    src.connect(crunch).connect(crunchEnv).connect(distance);
+    src.start(t, random() * 1.2, dur + 0.05);
+
+    // 3. Metallic rail / body panel ring
+    const freqs = surface === 'guardrail' ? [230, 385] : [165, 290];
+    const ringNodes = [];
+    for (const f of freqs) {
+      const r = ctx.createOscillator();
+      r.type = 'sine';
+      r.frequency.setValueAtTime(f + random() * 25, t);
+      r.frequency.exponentialRampToValueAtTime(f * 0.82, t + 0.16);
+      const rEnv = ctx.createGain();
+      rEnv.gain.setValueAtTime(0, t);
+      rEnv.gain.linearRampToValueAtTime(0.22 * s, t + 0.003);
+      rEnv.gain.exponentialRampToValueAtTime(0.0004, t + 0.16);
+      r.connect(rEnv).connect(distance);
+      r.start(t);
+      r.stop(t + 0.19);
+      ringNodes.push(r, rEnv);
+    }
+
+    thud.onended = () => {
+      [thud, thudEnv, src, crunch, crunchEnv, ...ringNodes].forEach((n) => n.disconnect());
+    };
+  }
 
   function playPop(strength) {
     const t = ctx.currentTime + 0.003;
@@ -329,6 +401,9 @@ export function createEngineSound(ctx, { volume = 0.6, random = Math.random } = 
       fn(ctx.currentTime + 0.005);
     },
 
+    /** Impact crash sound scaled 0..1 by collision strength. */
+    playCollision,
+
     setMuted(m) {
       muted = m;
       set(master.gain, muted ? 0 : volume, 0.06);
@@ -344,9 +419,9 @@ export function createEngineSound(ctx, { volume = 0.6, random = Math.random } = 
 
     /**
      * @param s  engine snapshot from engineModel.update()
-     * @param o  { speedRatio, distance (camera→car), pan (−1..1) }
+     * @param o  { speedRatio, distance (camera→car), pan (−1..1), scrape (0..1) }
      */
-    update(s, { speedRatio = 0, distance: dist = 8, pan = 0 } = {}) {
+    update(s, { speedRatio = 0, distance: dist = 8, pan = 0, scrape = 0 } = {}) {
       if (ctx.state !== 'running') return;
 
       const rpm = Math.max(s.rpm, 1);
@@ -384,14 +459,25 @@ export function createEngineSound(ctx, { volume = 0.6, random = Math.random } = 
       set(lump.gain, 1 - lumpAmt);
       set(lumpDepth.gain, lumpAmt);
 
-      // Gearbox whine (reverse is straight-cut and loud).
+      // Gearbox whine (pronounced straight-cut whine in Reverse only;
+      // forward helical gears stay quiet in high-speed cruise/max speed).
       const sp = Math.abs(speedRatio);
       const reverse = s.gear === 'R';
-      set(whineOsc.frequency, 220 + sp * (reverse ? 2600 : 1700));
-      set(whineOut.gain, 0.012 * sp + (reverse ? 0.05 * Math.min(1, sp * 5) : 0), 0.05);
+      const fwdFade = Math.max(0, 1 - Math.max(0, (s.gearNum || 0) - 2) * 0.25);
+      set(whineOsc.frequency, reverse ? 220 + sp * 2400 : 150 + sp * 380);
+      set(
+        whineOut.gain,
+        reverse ? 0.048 * Math.min(1, sp * 5) : 0.0022 * sp * L * fwdFade,
+        0.08
+      );
 
       // Starter motor.
       set(starterOut.gain, s.phase === 'cranking' ? 0.2 : 0, s.phase === 'cranking' ? 0.02 : 0.05);
+
+      // Guardrail / wall scrape noise.
+      const scr = clamp(scrape, 0, 1);
+      set(scrapeBp.frequency, 850 + clamp(Math.abs(speedRatio), 0, 1) * 2300, 0.03);
+      set(scrapeGain.gain, scr > 0.02 ? scr * 0.42 : 0, scr > 0.02 ? 0.02 : 0.05);
 
       // Space: quieter with distance, panned to where the car is on screen.
       set(distance.gain, clamp(1 / (1 + Math.max(0, dist - 7) * 0.07), 0.4, 1), 0.08);

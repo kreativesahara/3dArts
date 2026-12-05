@@ -55,8 +55,8 @@ export default function buildGarage(scene) {
   const floorGeo = new THREE.PlaneGeometry(W, D);
   const reflector = new Reflector(floorGeo, {
     clipBias: 0.003,
-    textureWidth: 512,
-    textureHeight: 512,
+    textureWidth: 256,
+    textureHeight: 256,
     color: 0x111118,
   });
   reflector.rotation.x = -Math.PI / 2;
@@ -589,8 +589,16 @@ export default function buildGarage(scene) {
   let bayDoorTarget = 1; // 1 = open, 0 = closed
   let bayDoorProgress = 1;
 
+  // Freeze static transforms so Three.js skips matrix recomputation per frame.
+  for (const obj of assets) {
+    if (obj === bayDoor || obj === reflector) continue;
+    obj.updateMatrix();
+    obj.matrixAutoUpdate = false;
+  }
+
   return {
     assets,
+    reflector,
     bounds,
     obstacles,
     shadowPlane,

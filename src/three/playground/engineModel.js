@@ -33,17 +33,19 @@ export const ENGINE = {
   idle: 900,
   limiter: 8000,
   redline: 7500,      // where the tach turns red
-  gearsMph: [38, 64, 92, 122, 152, 180, 208], // 7-speed PDK road speed at limiter
-  gearTorque: [1.0, 0.78, 0.62, 0.50, 0.42, 0.36, 0.32], // wheel torque multiplier
+  gearsMph: [40, 68, 98, 132, 166, 198, 238], // 7-speed PDK road speed at limiter
+  gearTorque: [1.05, 0.8, 0.6, 0.26, 0.205, 0.178, 0.165], // snappy 1-3, tough climb 4+
   reverseMph: 55,
-  maxMph: 188,        // HUD speed at controller top speed
-  upshiftMin: 3500,   // light-throttle / coast upshift rpm
-  upshiftMax: 7400,   // full-throttle upshift rpm
+  maxMph: 196,        // Porsche GT4 RS top speed (315 km/h) at controller maxSpeed
+  upshiftMin: 3400,   // light-throttle / coast upshift rpm
+  upshiftMax: 7550,   // full-throttle upshift rpm
   downshiftMin: 1850, // coasting downshift rpm
   downshiftMax: 4300, // full-throttle kickdown rpm
-  shiftCut: 0.14,     // s of torque cut on an upshift
-  shiftCooldown: 0.36,// s minimum after an upshift (prevents hunting)
-  downshiftCooldown: 0.14, // PDK rapid sequential downshifts under braking
+  shiftCut: 0.16,     // s of torque cut on D1..D4 upshifts
+  highShiftCut: { 5: 0.34, 6: 0.46, 7: 0.58 }, // pronounced pause shifting into 5, 6, 7
+  highShiftLag: { 5: 0.85, 6: 1.15, 7: 1.45 }, // post-shift torque spool/recovery lag (s)
+  shiftCooldown: 0.45,// s minimum after an upshift (prevents hunting)
+  downshiftCooldown: 0.16, // PDK rapid sequential downshifts under braking
   blipTime: 0.12,     // s of rev-match throttle flare on downshift
   limiterCut: 0.07,   // s of fuel cut per limiter bounce
   crankTime: 0.45,
@@ -62,6 +64,8 @@ export function createEngineModel({ random = Math.random } = {}) {
     pedal: 0,       // smoothed driver pedal 0..1
     load: 0,        // effective load after cuts 0..1 (what the sound uses)
     shiftTimer: 0,
+    shiftLagTimer: 0,
+    shiftLagTotal: 0,
     shiftCooldown: 0,
     blipTimer: 0,
     cutTimer: 0,
@@ -177,8 +181,12 @@ export function createEngineModel({ random = Math.random } = {}) {
           // Only upshift if the next gear won't immediately lug or trigger a downshift.
           if (nextRpm >= Math.max(ENGINE.idle + 350, downshiftRpm + 450)) {
             st.gear += 1;
-            st.shiftTimer = ENGINE.shiftCut;
-            st.shiftCooldown = ENGINE.shiftCooldown;
+            const cutDur = ENGINE.highShiftCut[st.gear] ?? ENGINE.shiftCut;
+            const lagDur = ENGINE.highShiftLag[st.gear] ?? 0;
+            st.shiftTimer = cutDur;
+            st.shiftLagTimer = lagDur;
+            st.shiftLagTotal = lagDur;
+            st.shiftCooldown = Math.max(ENGINE.shiftCooldown, cutDur + 0.45);
             events.push({ type: 'shift', dir: 1 });
             if (st.pedal > 0.6) pop(0.55 + random() * 0.35);
           }
@@ -197,9 +205,14 @@ export function createEngineModel({ random = Math.random } = {}) {
     }
     if (prevGear !== st.gear && (prevGear === N || st.gear === N || st.gear === R || prevGear === R)) {
       st.shiftTimer = 0; // engaging from/to neutral isn't a power-cut shift
+      st.shiftLagTimer = 0;
+      st.shiftLagTotal = 0;
       st.shiftCooldown = 0.2;
     }
     st.shiftTimer = Math.max(0, st.shiftTimer - dt);
+    if (st.shiftTimer <= 0 && st.shiftLagTimer > 0) {
+      st.shiftLagTimer = Math.max(0, st.shiftLagTimer - dt);
+    }
     st.cutTimer = Math.max(0, st.cutTimer - dt);
 
     // ── RPM ───────────────────────────────────────────────────
@@ -244,9 +257,10 @@ export function createEngineModel({ random = Math.random } = {}) {
     if (st.cutTimer > 0) st.rpm -= 6500 * dt;
 
     // Load: what the cylinders are actually doing. Drops to zero
-    // during cuts, goes slightly "negative" (engine braking) when
-    // the wheels drag the engine around off-throttle.
-    st.load = damp(st.load, cut ? 0 : st.pedal, cut ? 40 : 14, dt);
+    // during cuts and lags into tall gears (5/6/7) before climbing back.
+    const lagProgress = st.shiftLagTotal > 0 ? 1 - st.shiftLagTimer / st.shiftLagTotal : 1;
+    const lagLoad = st.shiftLagTimer > 0 ? 0.35 + 0.65 * lagProgress : 1;
+    st.load = damp(st.load, cut ? 0 : st.pedal * lagLoad, cut ? 40 : 12, dt);
 
     updateCrackle(dt);
 
@@ -268,11 +282,16 @@ export function createEngineModel({ random = Math.random } = {}) {
   function driveFactor() {
     if (st.phase === 'cranking') return 0; // crank starter briefly before engaging launch clutch
     if (st.phase !== 'running' || st.gear <= 0) return st.gear === R ? 0.75 : 0.4;
-    if (st.shiftTimer > 0) return 0.14; // brief dual-clutch torque cut between gears
+    if (st.shiftTimer > 0) return st.gear >= 5 ? 0.02 : 0.14; // deep torque hole shifting into 5/6/7
     const ratio = ENGINE.gearTorque[st.gear - 1] ?? 0.32;
     const band = clamp((st.rpm - ENGINE.idle) / (ENGINE.redline - ENGINE.idle), 0, 1);
     const curve = 0.62 + 0.38 * Math.sin(band * Math.PI * 0.85);
-    return ratio * curve;
+    let lagMult = 1;
+    if (st.shiftLagTimer > 0 && st.shiftLagTotal > 0) {
+      const p = clamp(1 - st.shiftLagTimer / st.shiftLagTotal, 0, 1);
+      lagMult = 0.24 + 0.76 * (p * p * 0.4 + p * 0.6);
+    }
+    return ratio * curve * lagMult;
   }
 
   function snapshot() {

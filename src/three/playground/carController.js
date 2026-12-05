@@ -107,13 +107,13 @@ export function createKeyboardInput({ captureSpace = () => false, onAction } = {
      camera turns into shake.
    ───────────────────────────────────────────────────────────── */
 const CONFIG = {
-  maxSpeed: 26,      // units/s  (≈ 188 mph on the HUD)
+  maxSpeed: 28,      // units/s  (196 mph on the HUD)
   maxReverse: 6.5,
-  accel: 11.5,       // peak wheel acceleration in D1 (units/s²)
-  reverseAccel: 7,
-  brake: 34,
-  drag: 0.42,        // rolling resistance when coasting
-  aeroDrag: 0.0028,  // aerodynamic drag coefficient (v²)
+  accel: 7.4,        // peak wheel acceleration in D1 (units/s²)
+  reverseAccel: 5.5,
+  brake: 32,
+  drag: 0.25,        // rolling resistance when coasting
+  aeroDrag: 0.00112, // strong high-speed aerodynamic drag (v²) above gear 4
   maxSteer: 0.6,     // rad of wheel lock at standstill
   highSpeedSteer: 0.65, // fraction of lock removed at top speed
   pitchGain: 0.0014, // rad per unit/s²
@@ -157,13 +157,14 @@ export function createCarController(car, { bounds, obstacles = [], road = null }
     return { x: cx, z: cz, d2: dx * dx + dz * dz };
   };
 
-  /** Push the car out of walls/props/road edges; returns impact strength 0..1. */
+  /** Push the car out of walls/props/road edges; returns collision descriptor or null. */
   function resolveCollisions() {
     const { ex, ez } = footprint();
     const p = rig.position;
     let hit = false;
     let nx = 0;
     let nz = 0;
+    let surface = 'wall';
 
     for (const o of obstacles) {
       if (o.disabled) continue;
@@ -178,6 +179,7 @@ export function createCarController(car, { bounds, obstacles = [], road = null }
       else if (m === dz1) { p.z -= dz1; nx = 0; nz = -1; }
       else { p.z += dz2; nx = 0; nz = 1; }
       hit = true;
+      surface = 'prop';
     }
 
     const limX = bounds.halfW - ex - CONFIG.wallMargin;
@@ -237,26 +239,36 @@ export function createCarController(car, { bounds, obstacles = [], road = null }
         p.x = best.x;
         p.z = best.z;
         hit = true;
+        if (p.z > bounds.halfD || Math.abs(p.x) > bounds.halfW) surface = 'guardrail';
       }
     }
 
-    if (!hit || Math.abs(st.speed) < 0.05) return 0;
+    if (!hit || Math.abs(st.speed) < 0.05) return null;
     const yaw = rig.rotation.y;
     const vx = -Math.sin(yaw) * st.speed;
     const vz = -Math.cos(yaw) * st.speed;
     const vn = vx * nx + vz * nz;
-    const headOn = vn < 0 ? Math.min(1, Math.abs(vn) / (Math.abs(st.speed) + 1e-5)) : 0;
-    const speedNorm = Math.abs(st.speed) / CONFIG.maxSpeed;
+    const absSpeed = Math.abs(st.speed);
+    const headOn = vn < 0 ? Math.min(1, Math.abs(vn) / (absSpeed + 1e-5)) : 0;
+    const speedNorm = absSpeed / CONFIG.maxSpeed;
+    // Contact point on the perimeter facing into the obstacle (−nx, −nz).
+    const x = p.x - nx * ex;
+    const y = bounds.floorY + 0.48;
+    const z = p.z - nz * ez;
 
     if (headOn > 0.55) {
-      const impact = Math.min(1, speedNorm * headOn);
+      const impact = clamp(speedNorm * headOn * 1.15, 0.04, 1);
       st.speed = -st.speed * CONFIG.bounce;
-      st.pitch.v -= Math.sign(st.prevSpeed || 1) * impact * 0.9; // nose dips into the hit
-      return impact;
+      st.pitch.v -= Math.sign(st.prevSpeed || 1) * impact * 1.05; // nose dips into the hit
+      st.roll.v += (nx * Math.cos(yaw) - nz * Math.sin(yaw)) * impact * 0.65;
+      return { impact, scrape: 0, speedRatio: speedNorm, x, y, z, nx, nz, surface };
     }
-    // Glancing curb/guardrail brush: slide smoothly instead of bouncing backward.
+    // Glancing curb/guardrail brush: slide smoothly with sparks + scrape intensity.
+    const scrape = absSpeed > 0.8 ? clamp(speedNorm * (0.28 + 0.72 * Math.max(headOn, 0.2)), 0, 1) : 0;
     st.speed *= 1 - 0.25 * headOn;
-    return Math.min(0.35, speedNorm * headOn * 0.4);
+    const glanceImpact = Math.min(0.35, speedNorm * headOn * 0.4);
+    if (scrape <= 0 && glanceImpact <= 0.02) return null;
+    return { impact: glanceImpact, scrape, speedRatio: speedNorm, x, y, z, nx, nz, surface };
   }
 
   /** engine.rock: −1..1 rpm acceleration while free-revving. */
@@ -293,7 +305,8 @@ export function createCarController(car, { bounds, obstacles = [], road = null }
     rig.position.x -= Math.sin(yaw) * st.speed * dt;
     rig.position.z -= Math.cos(yaw) * st.speed * dt;
 
-    const impact = resolveCollisions();
+    const collision = resolveCollisions();
+    const impact = collision ? collision.impact : 0;
 
     // ── Suspension (secondary motion) ─────────────────────────
     const safeDt = Math.max(dt, 1e-4);
@@ -324,6 +337,7 @@ export function createCarController(car, { bounds, obstacles = [], road = null }
 
     return {
       impact,
+      collision,
       speedRatio,
       moving: st.speed !== 0 || settling,
     };

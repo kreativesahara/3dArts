@@ -29,7 +29,7 @@ export default function buildLighting(scene) {
   key.position.copy(KEY_OFFSET);
   key.target.position.set(0, 0, 0);
   key.castShadow = true;
-  key.shadow.mapSize.set(2048, 2048);
+  key.shadow.mapSize.set(1024, 1024);
   key.shadow.camera.near = 0.5;
   key.shadow.camera.far = 20;
   key.shadow.camera.left = -6;
@@ -38,7 +38,7 @@ export default function buildLighting(scene) {
   key.shadow.camera.bottom = -6;
   key.shadow.bias = -0.0005;
   key.shadow.normalBias = 0.02;
-  key.shadow.radius = 3;
+  key.shadow.radius = 2;
   scene.add(key);
   scene.add(key.target);
 
@@ -66,14 +66,12 @@ export default function buildLighting(scene) {
   cyan.position.set(-5, 0.3, -2);
   scene.add(cyan);
 
-  // Overhead tube lights (point-light approximation)
+  // Overhead tube lights (2 wide-range lights to keep shader light count lean)
   const tubes = [
-    { x: -3, z: -4 },
-    { x: 3, z: -4 },
-    { x: -3, z: 3 },
-    { x: 3, z: 3 },
+    { x: 0, z: -4 },
+    { x: 0, z: 3 },
   ].map(({ x, z }) => {
-    const l = new THREE.PointLight(0xddeeff, 15, 14, 2);
+    const l = new THREE.PointLight(0xddeeff, 15, 18, 2);
     l.position.set(x, 5.8, z);
     scene.add(l);
     return l;
@@ -83,12 +81,10 @@ export default function buildLighting(scene) {
   const housingGeo = new THREE.ConeGeometry(0.15, 0.25, 8);
   const housingMat = new THREE.MeshStandardMaterial({ color: 0x333344, roughness: 0.5, metalness: 0.4 });
   const spots = [
-    { x: 0, z: 0 },     // centre — direct on car
-    { x: -3.5, z: -2 }, // front-left
-    { x: 3.5, z: -2 },  // front-right
-    { x: 0, z: 4 },     // rear centre
+    { x: 0, z: 0 },   // centre — direct on car
+    { x: 0, z: 3.5 }, // rear wash
   ].map(({ x, z }, i) => {
-    const spot = new THREE.SpotLight(i === 0 ? 0xffffff : 0xeeeeff, i === 0 ? 80 : 50, 20, Math.PI / 6, 0.5, 1.5);
+    const spot = new THREE.SpotLight(i === 0 ? 0xffffff : 0xeeeeff, i === 0 ? 80 : 50, 20, Math.PI / 5, 0.55, 1.5);
     spot.position.set(x, 6.4, z);
     spot.target.position.set(x * 0.3, 0, z * 0.3);
     scene.add(spot);
