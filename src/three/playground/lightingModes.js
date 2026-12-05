@@ -47,6 +47,7 @@ const NUMERIC_KEYS = [
 ];
 const COLOR_KEYS = ['fillColor', 'rimColor', 'bg'];
 const FADE_SPEED = 4.5; // 1/s — roughly a 0.6 s cross-fade
+const OUTDOOR_SKY = new THREE.Color(0x090f1d);
 
 export function createLightingDirector({ lights, scene, bloomPass, garage }) {
   const toColors = (mode) =>
@@ -57,6 +58,9 @@ export function createLightingDirector({ lights, scene, bloomPass, garage }) {
   let targetColors = toColors(target);
   const current = { ...target };
   const currentColors = toColors(target);
+  let outdoorTarget = 0;
+  let outdoorMix = 0;
+  const blendedBg = new THREE.Color();
 
   if (!scene.fog) scene.fog = new THREE.FogExp2(target.bg, target.fogDensity);
   // Background via scene.background, NOT renderer.setClearColor(): with a
@@ -67,9 +71,10 @@ export function createLightingDirector({ lights, scene, bloomPass, garage }) {
 
   function apply(elapsed) {
     const c = current;
-    lights.ambient.intensity = c.ambient;
-    lights.hemi.intensity = c.hemi;
-    lights.key.intensity = c.key;
+    const out = outdoorMix;
+    lights.ambient.intensity = c.ambient + 0.25 * out;
+    lights.hemi.intensity = c.hemi + 0.45 * out;
+    lights.key.intensity = c.key + 0.6 * out;
     lights.fill.intensity = c.fill;
     lights.fill.color.copy(currentColors.fillColor);
     lights.rim.intensity = c.rim;
@@ -82,13 +87,14 @@ export function createLightingDirector({ lights, scene, bloomPass, garage }) {
     lights.tubes.forEach((l) => (l.intensity = c.tubes));
     lights.spots.forEach((l, i) => (l.intensity = i === 0 ? c.spotCenter : c.spotOuter));
 
-    for (const m of envTargets) m.envMapIntensity = c.env;
+    for (const m of envTargets) m.envMapIntensity = c.env + 0.25 * out;
     if (bloomPass) bloomPass.strength = c.bloom;
     if (garage?.tubeMaterial) garage.tubeMaterial.emissiveIntensity = garage.tubeEmissive * c.tubeGlow;
 
-    scene.fog.color.copy(currentColors.bg);
-    scene.fog.density = c.fogDensity;
-    scene.background.copy(currentColors.bg);
+    blendedBg.copy(currentColors.bg).lerp(OUTDOOR_SKY, out * 0.85);
+    scene.fog.color.copy(blendedBg);
+    scene.fog.density = c.fogDensity * (1 - 0.68 * out);
+    scene.background.copy(blendedBg);
   }
 
   return {
@@ -112,10 +118,16 @@ export function createLightingDirector({ lights, scene, bloomPass, garage }) {
       }
     },
 
+    setOutdoorMix(mix, { instant = false } = {}) {
+      outdoorTarget = Math.max(0, Math.min(1, mix));
+      if (instant) outdoorMix = outdoorTarget;
+    },
+
     update(dt, elapsed) {
       const k = dampFactor(FADE_SPEED, dt);
       for (const key of NUMERIC_KEYS) current[key] += (target[key] - current[key]) * k;
       for (const key of COLOR_KEYS) currentColors[key].lerp(targetColors[key], k);
+      outdoorMix += (outdoorTarget - outdoorMix) * dampFactor(2.4, dt);
       apply(elapsed);
     },
   };

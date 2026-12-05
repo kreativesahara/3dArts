@@ -24,6 +24,7 @@ export const ACTION_KEYS = {
   l: 'lights',
   z: 'doorLeft',
   c: 'doorRight',
+  r: 'resetCar',
 };
 
 export const NO_INPUT = Object.freeze({ forward: false, back: false, left: false, right: false, rev: false });
@@ -105,16 +106,16 @@ export function createKeyboardInput({ captureSpace = () => false, onAction } = {
      camera turns into shake.
    ───────────────────────────────────────────────────────────── */
 const CONFIG = {
-  maxSpeed: 12,      // units/s  (≈ 188 mph on the HUD)
-  maxReverse: 5,
-  accel: 9,          // units/s²
-  reverseAccel: 6,
-  brake: 26,
-  drag: 4.5,         // coasting deceleration
+  maxSpeed: 26,      // units/s  (≈ 188 mph on the HUD)
+  maxReverse: 6.5,
+  accel: 13,         // units/s²
+  reverseAccel: 7,
+  brake: 36,
+  drag: 4.0,         // coasting deceleration
   maxSteer: 0.6,     // rad of wheel lock at standstill
-  highSpeedSteer: 0.45, // fraction of lock removed at top speed
-  pitchGain: 0.0016, // rad per unit/s²
-  rollGain: 0.0022,
+  highSpeedSteer: 0.65, // fraction of lock removed at top speed
+  pitchGain: 0.0014, // rad per unit/s²
+  rollGain: 0.0019,
   maxPitch: 0.04,
   maxRoll: 0.05,
   spring: { stiffness: 70, damping: 9 },
@@ -123,7 +124,7 @@ const CONFIG = {
   wallMargin: 0.15,
 };
 
-export function createCarController(car, { bounds, obstacles = [] }) {
+export function createCarController(car, { bounds, obstacles = [], road = null }) {
   const { rig, body, wheels } = car;
   const wheelbase = car.wheelbase || car.size.length * 0.6;
   const halfL = car.size.length / 2;
@@ -145,18 +146,22 @@ export function createCarController(car, { bounds, obstacles = [] }) {
     return { ex: c * halfW + s * halfL, ez: s * halfW + c * halfL };
   }
 
-  /** Push the car out of walls/props; returns impact strength 0..1. */
+  /** Clamp point to an axis-aligned box; returns { x, z, d2 }. */
+  const clampBox = (px, pz, minX, maxX, minZ, maxZ) => {
+    const cx = clamp(px, minX, maxX);
+    const cz = clamp(pz, minZ, maxZ);
+    const dx = cx - px;
+    const dz = cz - pz;
+    return { x: cx, z: cz, d2: dx * dx + dz * dz };
+  };
+
+  /** Push the car out of walls/props/road edges; returns impact strength 0..1. */
   function resolveCollisions() {
     const { ex, ez } = footprint();
     const p = rig.position;
     let hit = false;
-
-    const limX = bounds.halfW - ex - CONFIG.wallMargin;
-    const limZ = bounds.halfD - ez - CONFIG.wallMargin;
-    if (p.x > limX) { p.x = limX; hit = true; }
-    if (p.x < -limX) { p.x = -limX; hit = true; }
-    if (p.z > limZ) { p.z = limZ; hit = true; }
-    if (p.z < -limZ) { p.z = -limZ; hit = true; }
+    let nx = 0;
+    let nz = 0;
 
     for (const o of obstacles) {
       const dx1 = p.x + ex - o.minX; // penetration from the left
@@ -165,18 +170,90 @@ export function createCarController(car, { bounds, obstacles = [] }) {
       const dz2 = o.maxZ - (p.z - ez);
       if (dx1 <= 0 || dx2 <= 0 || dz1 <= 0 || dz2 <= 0) continue;
       const m = Math.min(dx1, dx2, dz1, dz2);
-      if (m === dx1) p.x -= dx1;
-      else if (m === dx2) p.x += dx2;
-      else if (m === dz1) p.z -= dz1;
-      else p.z += dz2;
+      if (m === dx1) { p.x -= dx1; nx = -1; nz = 0; }
+      else if (m === dx2) { p.x += dx2; nx = 1; nz = 0; }
+      else if (m === dz1) { p.z -= dz1; nx = 0; nz = -1; }
+      else { p.z += dz2; nx = 0; nz = 1; }
       hit = true;
     }
 
+    const limX = bounds.halfW - ex - CONFIG.wallMargin;
+    const limZ = bounds.halfD - ez - CONFIG.wallMargin;
+
+    if (!road) {
+      if (p.x > limX) { p.x = limX; nx = -1; nz = 0; hit = true; }
+      if (p.x < -limX) { p.x = -limX; nx = 1; nz = 0; hit = true; }
+      if (p.z > limZ) { p.z = limZ; nx = 0; nz = -1; hit = true; }
+      if (p.z < -limZ) { p.z = -limZ; nx = 0; nz = 1; hit = true; }
+    } else {
+      // Union of drivable zones: hangar interior, apron, runway, taxiway loop.
+      const gMaxZ = bounds.halfD + 0.5;
+      const zones = [
+        clampBox(p.x, p.z, -limX, limX, -limZ, gMaxZ),
+        clampBox(
+          p.x,
+          p.z,
+          -road.apronHalfW + ex + CONFIG.wallMargin,
+          road.apronHalfW - ex - CONFIG.wallMargin,
+          road.garageZ - 0.5,
+          road.zStart + 1.0
+        ),
+        clampBox(
+          p.x,
+          p.z,
+          -road.runwayHalfW + ex + CONFIG.wallMargin,
+          road.runwayHalfW - ex - CONFIG.wallMargin,
+          road.zStart - 1.0,
+          road.zEnd + 1.0
+        ),
+      ];
+
+      // Stadium loop zone
+      const spineZ = clamp(p.z, road.zStart, road.zEnd);
+      const ldx = p.x - road.loopCx;
+      const ldz = p.z - spineZ;
+      const d = Math.hypot(ldx, ldz);
+      const rMargin = halfW + CONFIG.wallMargin + 0.25;
+      const minR = road.loopRadius - road.taxiHalfW + rMargin;
+      const maxR = road.loopRadius + road.taxiHalfW - rMargin;
+      const clampedD = clamp(d, minR, maxR);
+      const ux = d > 1e-5 ? ldx / d : -1;
+      const uz = d > 1e-5 ? ldz / d : 0;
+      const lx = road.loopCx + ux * clampedD;
+      const lz = spineZ + uz * clampedD;
+      zones.push({ x: lx, z: lz, d2: (lx - p.x) ** 2 + (lz - p.z) ** 2 });
+
+      let best = zones[0];
+      for (let i = 1; i < zones.length; i++) {
+        if (zones[i].d2 < best.d2) best = zones[i];
+      }
+      if (best.d2 > 1e-8) {
+        const dist = Math.sqrt(best.d2);
+        nx = (best.x - p.x) / dist;
+        nz = (best.z - p.z) / dist;
+        p.x = best.x;
+        p.z = best.z;
+        hit = true;
+      }
+    }
+
     if (!hit || Math.abs(st.speed) < 0.05) return 0;
-    const impact = Math.min(1, Math.abs(st.speed) / CONFIG.maxSpeed);
-    st.speed = -st.speed * CONFIG.bounce;
-    st.pitch.v -= Math.sign(st.prevSpeed || 1) * impact * 0.9; // nose dips into the hit
-    return impact;
+    const yaw = rig.rotation.y;
+    const vx = -Math.sin(yaw) * st.speed;
+    const vz = -Math.cos(yaw) * st.speed;
+    const vn = vx * nx + vz * nz;
+    const headOn = vn < 0 ? Math.min(1, Math.abs(vn) / (Math.abs(st.speed) + 1e-5)) : 0;
+    const speedNorm = Math.abs(st.speed) / CONFIG.maxSpeed;
+
+    if (headOn > 0.55) {
+      const impact = Math.min(1, speedNorm * headOn);
+      st.speed = -st.speed * CONFIG.bounce;
+      st.pitch.v -= Math.sign(st.prevSpeed || 1) * impact * 0.9; // nose dips into the hit
+      return impact;
+    }
+    // Glancing curb/guardrail brush: slide smoothly instead of bouncing backward.
+    st.speed *= 1 - 0.25 * headOn;
+    return Math.min(0.35, speedNorm * headOn * 0.4);
   }
 
   /** engine.rock: −1..1 rpm acceleration while free-revving. */
@@ -241,8 +318,27 @@ export function createCarController(car, { bounds, obstacles = [] }) {
     };
   }
 
+  function reset() {
+    rig.position.set(0, bounds.floorY, 0);
+    rig.rotation.y = car.showroomYaw;
+    st.speed = 0;
+    st.prevSpeed = 0;
+    st.steer = 0;
+    st.yawRate = 0;
+    st.pitch.x = 0;
+    st.pitch.v = 0;
+    st.roll.x = 0;
+    st.roll.v = 0;
+    body.rotation.x = 0;
+    body.rotation.z = 0;
+    for (const w of wheels) {
+      if (w.front) w.steer.rotation.y = 0;
+    }
+  }
+
   return {
     update,
+    reset,
     get speed() {
       return st.speed;
     },

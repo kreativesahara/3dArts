@@ -11,7 +11,7 @@
    call preloadCarModel() without pulling three into the main chunk.
    ───────────────────────────────────────────────────────────── */
 
-export const CAR_MODEL_URL = '/models/porche_gt4.glb';
+export const CAR_MODEL_URL = '/models/porsche_gt4.glb';
 
 const KEEP_IN_MEMORY_BYTES = 30 * 1024 * 1024;
 const cache = new Map(); // url -> { promise, listeners, last, buffer? }

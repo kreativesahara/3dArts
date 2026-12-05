@@ -7,6 +7,8 @@ export const GARAGE = {
   depth: 22,   // z
   height: 7,   // y
   floorY: -0.5,
+  doorHalfW: 5.6,
+  doorHeight: 5.2,
 };
 
 /* ─────────────────────────────────────────────────────────────
@@ -392,12 +394,158 @@ export default function buildGarage(scene) {
     assets.push(tire);
   });
 
+  const doorHalfW = GARAGE.doorHalfW;
+  const doorH = GARAGE.doorHeight;
+
+  // ── Front Hangar Portal (z = +D / 2) ───────────────────────
+  const wallThick = 0.45;
+  const pillarW = W / 2 - doorHalfW;
+  const frontMat = new THREE.MeshStandardMaterial({
+    color: 0x161822,
+    roughness: 0.85,
+    metalness: 0.18,
+  });
+
+  // Left & right front wall piers framing the open bay
+  for (const side of [-1, 1]) {
+    const pier = new THREE.Mesh(new THREE.BoxGeometry(pillarW, H, wallThick), frontMat);
+    pier.position.set(side * (doorHalfW + pillarW / 2), floorY + H / 2, D / 2);
+    pier.castShadow = true;
+    pier.receiveShadow = true;
+    scene.add(pier);
+    assets.push(pier);
+  }
+
+  // Header lintel above the doorway
+  const headerH = H - doorH;
+  const header = new THREE.Mesh(new THREE.BoxGeometry(doorHalfW * 2, headerH, wallThick), frontMat);
+  header.position.set(0, floorY + doorH + headerH / 2, D / 2);
+  header.castShadow = true;
+  header.receiveShadow = true;
+  scene.add(header);
+  assets.push(header);
+
+  // Rolled-up sectional hangar shutter tucked under the lintel
+  const shutterMat = new THREE.MeshStandardMaterial({
+    color: 0x262938,
+    roughness: 0.55,
+    metalness: 0.45,
+  });
+  const shutterDrum = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.28, 0.28, doorHalfW * 2 - 0.1, 14),
+    shutterMat
+  );
+  shutterDrum.rotation.z = Math.PI / 2;
+  shutterDrum.position.set(0, floorY + doorH - 0.05, D / 2 - 0.12);
+  scene.add(shutterDrum);
+  assets.push(shutterDrum);
+
+  // Portal neon frame + amber threshold strip
+  const portalTrimMat = new THREE.MeshStandardMaterial({
+    color: 0x00d4ff,
+    emissive: 0x00d4ff,
+    emissiveIntensity: 1.35,
+    roughness: 0.3,
+  });
+  for (const side of [-1, 1]) {
+    const postStrip = new THREE.Mesh(new THREE.BoxGeometry(0.06, doorH, 0.08), portalTrimMat);
+    postStrip.position.set(side * (doorHalfW - 0.02), floorY + doorH / 2, D / 2 + wallThick / 2 + 0.02);
+    scene.add(postStrip);
+    assets.push(postStrip);
+  }
+  const lintelStrip = new THREE.Mesh(new THREE.BoxGeometry(doorHalfW * 2, 0.06, 0.08), portalTrimMat);
+  lintelStrip.position.set(0, floorY + doorH + 0.02, D / 2 + wallThick / 2 + 0.02);
+  scene.add(lintelStrip);
+  assets.push(lintelStrip);
+
+  const thresholdStrip = new THREE.Mesh(
+    new THREE.PlaneGeometry(doorHalfW * 2, 0.32),
+    new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.7, metalness: 0.1 })
+  );
+  thresholdStrip.rotation.x = -Math.PI / 2;
+  thresholdStrip.position.set(0, floorY + 0.012, D / 2);
+  scene.add(thresholdStrip);
+  assets.push(thresholdStrip);
+
+  // ── Exterior Architectural Cladding (visible from the airfield) ─
+  const extMat = new THREE.MeshStandardMaterial({
+    color: 0x1a1c28,
+    roughness: 0.78,
+    metalness: 0.25,
+  });
+  const extBack = new THREE.Mesh(new THREE.PlaneGeometry(W + 0.5, H + 0.3), extMat);
+  extBack.rotation.y = Math.PI;
+  extBack.position.set(0, floorY + (H + 0.3) / 2, -D / 2 - 0.06);
+  scene.add(extBack);
+  assets.push(extBack);
+
+  const extSideGeo = new THREE.PlaneGeometry(D + wallThick, H + 0.3);
+  const extLeft = new THREE.Mesh(extSideGeo, extMat);
+  extLeft.rotation.y = -Math.PI / 2;
+  extLeft.position.set(-W / 2 - 0.06, floorY + (H + 0.3) / 2, 0);
+  scene.add(extLeft);
+  assets.push(extLeft);
+
+  const extRight = new THREE.Mesh(extSideGeo, extMat);
+  extRight.rotation.y = Math.PI / 2;
+  extRight.position.set(W / 2 + 0.06, floorY + (H + 0.3) / 2, 0);
+  scene.add(extRight);
+  assets.push(extRight);
+
+  // Exterior fascia parapet + "HANGAR 01" glowing sign facing the apron
+  const frontFascia = new THREE.Mesh(new THREE.BoxGeometry(W + 0.6, 0.45, 0.55), extMat);
+  frontFascia.position.set(0, floorY + H + 0.15, D / 2 + 0.02);
+  scene.add(frontFascia);
+  assets.push(frontFascia);
+  const backFascia = new THREE.Mesh(new THREE.BoxGeometry(W + 0.6, 0.45, 0.4), extMat);
+  backFascia.position.set(0, floorY + H + 0.15, -D / 2 - 0.02);
+  scene.add(backFascia);
+  assets.push(backFascia);
+  for (const side of [-1, 1]) {
+    const sideFascia = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.45, D + 0.5), extMat);
+    sideFascia.position.set(side * (W / 2 + 0.05), floorY + H + 0.15, 0);
+    scene.add(sideFascia);
+    assets.push(sideFascia);
+  }
+
+  const extSignCanvas = document.createElement('canvas');
+  extSignCanvas.width = 1024;
+  extSignCanvas.height = 192;
+  const extSignTex = new THREE.CanvasTexture(extSignCanvas);
+  extSignTex.anisotropy = 4;
+  const extSign = new THREE.Mesh(
+    new THREE.PlaneGeometry(8.6, 1.45),
+    new THREE.MeshBasicMaterial({ map: extSignTex, transparent: true, depthWrite: false })
+  );
+  extSign.position.set(0, floorY + doorH + headerH * 0.55, D / 2 + wallThick / 2 + 0.04);
+  scene.add(extSign);
+  assets.push(extSign);
+
+  function drawExtSign() {
+    const ctx = extSignCanvas.getContext('2d');
+    ctx.clearRect(0, 0, extSignCanvas.width, extSignCanvas.height);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.shadowColor = '#00d4ff';
+    ctx.shadowBlur = 22;
+    ctx.fillStyle = '#e2f4ff';
+    ctx.font = 'bold 64px Michroma, sans-serif';
+    ctx.fillText('HANGAR 01  //  911', extSignCanvas.width / 2, extSignCanvas.height / 2);
+    extSignTex.needsUpdate = true;
+  }
+  drawExtSign();
+  document.fonts.ready.then(() => {
+    if (!disposed) drawExtSign();
+  });
+
   // ── Collision data (XZ footprints, world units) ─────────────
-  const bounds = { halfW: W / 2, halfD: D / 2, floorY, ceilingY: floorY + H };
+  const bounds = { halfW: W / 2, halfD: D / 2, floorY, ceilingY: floorY + H, doorHalfW };
   const obstacles = [
     { minX: -8.6, maxX: -4.4, minZ: -D / 2, maxZ: -D / 2 + 2.0 },          // workbench
     { minX: 6.5, maxX: 8.4, minZ: -D / 2 + 1.0, maxZ: -D / 2 + 2.7 },      // oil drums
     { minX: 6.9, maxX: 8.1, minZ: 2.4, maxZ: 3.6 },                        // tyre stack
+    { minX: -W / 2, maxX: -doorHalfW, minZ: D / 2 - 0.35, maxZ: D / 2 + 0.35 }, // front left pier
+    { minX: doorHalfW, maxX: W / 2, minZ: D / 2 - 0.35, maxZ: D / 2 + 0.35 },   // front right pier
   ];
 
   return {

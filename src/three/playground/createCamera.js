@@ -9,7 +9,7 @@ export function createCamera() {
     50,
     window.innerWidth / window.innerHeight,
     0.1,
-    200
+    550
   );
   camera.position.set(6, 2.8, 7);
   return camera;

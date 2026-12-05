@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import buildGarage from './buildGarage';
+import buildAerodrome from './buildAerodrome';
 import buildLighting from './buildLighting';
 import { createLightingDirector } from './lightingModes';
 import loadPorscheModel from './loadPorscheModel';
@@ -15,7 +16,7 @@ import { createAudioContext, createEngineSound } from './engineSound';
 import { createExhaustFx } from './exhaustFx';
 import { createCarElectrics, createElectricLights } from './carElectrics';
 import { disposeObject } from './disposeObject';
-import { easeInOutSine, isMobileViewport, prefersReducedMotion } from './math';
+import { clamp, easeInOutSine, isMobileViewport, prefersReducedMotion } from './math';
 
 /* ─────────────────────────────────────────────────────────────
    React glue for the garage scene. Builds the world, runs the
@@ -64,6 +65,7 @@ const idleApi = () => ({
   cycleLights: () => {},
   setLights: () => {},
   toggleDoor: () => {},
+  resetCar: () => {},
   subscribeElectrics: () => () => {},
   getElectrics: () => null,
   cameraMode: 'intro',
@@ -131,6 +133,7 @@ export default function useGarageScene(options = {}) {
     controls.target.set(0, 0.4, 0);
 
     const garage = buildGarage(scene);
+    const aerodrome = buildAerodrome(scene);
     const lights = buildLighting(scene);
     const carLights = createElectricLights(scene); // before any compile: fixed light count
     const post = createPostProcessing(renderer, scene, camera, { msaa: isMobile ? 0 : 4 });
@@ -141,6 +144,7 @@ export default function useGarageScene(options = {}) {
       camera,
       controls,
       bounds: garage.bounds,
+      worldBounds: aerodrome.worldBounds,
       reducedMotion,
       onModeChange: (mode) => {
         apiRef.current.cameraMode = mode;
@@ -192,6 +196,7 @@ export default function useGarageScene(options = {}) {
     // ── Car state ─────────────────────────────────────────────
     let car = null;
     let controller = null;
+    let autoHeadlightsDone = false;
     const reveal = { t: 0, done: false };
     const paint = { from: new THREE.Color(), to: new THREE.Color(), now: new THREE.Color(), t: 1 };
     let exhaust = null;
@@ -216,6 +221,7 @@ export default function useGarageScene(options = {}) {
         lights: () => api.cycleLights(),
         doorLeft: () => api.toggleDoor('left'),
         doorRight: () => api.toggleDoor('right'),
+        resetCar: () => api.resetCar(),
       })[name]?.();
     }
     const telemetryListeners = new Set();
@@ -301,6 +307,14 @@ export default function useGarageScene(options = {}) {
         return () => electricsListeners.delete(fn);
       },
       getElectrics: () => electricsState,
+      resetCar() {
+        if (!car || !controller) return;
+        controller.reset();
+        autoHeadlightsDone = false;
+        lights.followTarget(car.rig.position);
+        renderer.shadowMap.needsUpdate = true;
+        cameraRig.setView(cameraRig.isDriving ? 'drive' : 'front', car);
+      },
     });
 
     // ── Load the car ──────────────────────────────────────────
@@ -322,7 +336,11 @@ export default function useGarageScene(options = {}) {
       .then((loaded) => {
         if (!loaded || signal.aborted) return;
         car = loaded;
-        controller = createCarController(car, { bounds: garage.bounds, obstacles: garage.obstacles });
+        controller = createCarController(car, {
+          bounds: garage.bounds,
+          obstacles: garage.obstacles,
+          road: aerodrome.bounds,
+        });
         scene.add(car.rig);
         exhaust = createExhaustFx(car, { scene, renderer, camera, maxParticles: isMobile ? 90 : 180 });
         electrics = createCarElectrics(car, carLights, {
@@ -423,10 +441,18 @@ export default function useGarageScene(options = {}) {
       const dt = Math.min(clock.getDelta(), 1 / 20); // avoid jumps after tab switches
       const elapsed = clock.elapsedTime;
 
+      aerodrome.update(dt, elapsed);
       lighting.update(dt, elapsed);
 
       if (car) {
         updateReveal(dt, elapsed);
+
+        const outdoor = clamp((car.rig.position.z - 8) / 10, 0, 1);
+        lighting.setOutdoorMix(outdoor, { instant: reducedMotion });
+        if (outdoor > 0.6 && !autoHeadlightsDone) {
+          autoHeadlightsDone = true;
+          if (electricsState?.lights === 'off') electrics.setLights('low');
+        }
 
         if (paint.t < 1) {
           paint.t = Math.min(1, paint.t + dt / 0.6);

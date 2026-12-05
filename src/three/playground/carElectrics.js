@@ -62,7 +62,7 @@ const DOOR_SPRING_CLOSE = { stiffness: 42, damping: 9 };
 /** Real light sources, created up-front so their count never changes. */
 export function createElectricLights(scene) {
   const beam = () => {
-    const s = new THREE.SpotLight(BEAM_COLOR, 0, 26, 0.4, 0.6, 1.3);
+    const s = new THREE.SpotLight(BEAM_COLOR, 0, 54, 0.45, 0.65, 1.15);
     s.castShadow = false;
     scene.add(s, s.target);
     return s;

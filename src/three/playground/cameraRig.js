@@ -35,10 +35,10 @@ export const VIEW_PRESETS = {
   drive: { pos: [-8.5, 6, -10.5], look: [0, 0.5, 2.8], world: true },
 };
 
-const CHASE = { radius: 10.5, phi: 1.1, lookAhead: 1.6, lookHeight: 0.5, holdAfterInput: 1.6 };
+const CHASE = { radius: 9.8, phi: 1.15, lookAhead: 2.2, lookHeight: 0.5, holdAfterInput: 1.4 };
 const TURNTABLE = { radius: 8, height: 2, speed: 0.35 };
 
-export function createCameraRig({ camera, controls, bounds, reducedMotion = false, onModeChange }) {
+export function createCameraRig({ camera, controls, bounds, worldBounds = null, reducedMotion = false, onModeChange }) {
   let mode = 'intro';
   let now = 0;
   let dragging = false;
@@ -94,7 +94,18 @@ export function createCameraRig({ camera, controls, bounds, reducedMotion = fals
   controls.addEventListener('start', onStart);
   controls.addEventListener('end', onEnd);
 
-  function clampToRoom(v) {
+  function clampToRoom(v, car = null) {
+    const outsideGarage =
+      !!worldBounds &&
+      (v.z > bounds.halfD - 1.5 ||
+        Math.abs(v.x) > bounds.halfW ||
+        (car && (car.rig.position.z > bounds.halfD - 4.5 || Math.abs(car.rig.position.x) > bounds.halfW)));
+    if (outsideGarage) {
+      v.x = clamp(v.x, worldBounds.minX, worldBounds.maxX);
+      v.z = clamp(v.z, worldBounds.minZ, worldBounds.maxZ);
+      v.y = clamp(v.y, bounds.floorY + 0.25, worldBounds.maxY);
+      return v;
+    }
     v.x = clamp(v.x, -bounds.halfW + 0.4, bounds.halfW - 0.4);
     v.z = clamp(v.z, -bounds.halfD + 0.4, bounds.halfD - 0.4);
     v.y = clamp(v.y, bounds.floorY + 0.15, bounds.ceilingY - 0.3);
@@ -117,10 +128,10 @@ export function createCameraRig({ camera, controls, bounds, reducedMotion = fals
     return out.set(car.rig.position.x, bounds.floorY + car.size.height * 0.45, car.rig.position.z);
   }
 
-  function flyTo(pos, look, next) {
+  function flyTo(pos, look, next, car = null) {
     tween.fromPos.copy(camera.position);
     tween.fromLook.copy(controls.target);
-    tween.toPos.copy(clampToRoom(pos));
+    tween.toPos.copy(clampToRoom(pos, car));
     tween.toLook.copy(look);
     tween.fromSph.setFromVector3(tmp.subVectors(tween.fromPos, tween.fromLook));
     tween.toSph.setFromVector3(tmp.subVectors(tween.toPos, tween.toLook));
@@ -177,15 +188,19 @@ export function createCameraRig({ camera, controls, bounds, reducedMotion = fals
     setView(name, car) {
       const preset = VIEW_PRESETS[name];
       if (!preset) return;
-      const pos = preset.world
-        ? tmp.set(...preset.pos).add(car ? car.rig.position : tmp2.set(0, 0, 0))
-        : fromCarFrame(new THREE.Vector3(), preset.pos, car);
+      const isOutside = car && (car.rig.position.z > bounds.halfD - 2 || Math.abs(car.rig.position.x) > bounds.halfW);
+      const pos =
+        name === 'drive' && isOutside
+          ? fromCarFrame(new THREE.Vector3(), [-6.5, 4.2, -9.5], car)
+          : preset.world
+            ? tmp.set(...preset.pos).add(car ? car.rig.position : tmp2.set(0, 0, 0)).clone()
+            : fromCarFrame(new THREE.Vector3(), preset.pos, car);
       const look = fromCarFrame(new THREE.Vector3(), preset.look, car);
-      flyTo(pos.clone(), look, name === 'drive' ? 'driveIdle' : 'free');
+      flyTo(pos, look, name === 'drive' ? 'driveIdle' : 'free', car);
     },
 
     focus(camPos, lookAt, car) {
-      flyTo(fromCarFrame(new THREE.Vector3(), camPos, car), fromCarFrame(new THREE.Vector3(), lookAt, car), 'free');
+      flyTo(fromCarFrame(new THREE.Vector3(), camPos, car), fromCarFrame(new THREE.Vector3(), lookAt, car), 'free', car);
     },
 
     toggleTurntable(car) {
@@ -202,7 +217,7 @@ export function createCameraRig({ camera, controls, bounds, reducedMotion = fals
         bounds.floorY + TURNTABLE.height + 0.5,
         center.z + Math.cos(theta) * TURNTABLE.radius
       );
-      flyTo(pos, center, 'turntable');
+      flyTo(pos, center, 'turntable', car);
     },
 
     startChase() {
@@ -257,7 +272,7 @@ export function createCameraRig({ camera, controls, bounds, reducedMotion = fals
       // mode === 'free': OrbitControls owns the camera.
 
       controls.update();
-      clampToRoom(camera.position);
+      clampToRoom(camera.position, car);
     },
 
     /** Call right before rendering; undo with removeShake() after. */

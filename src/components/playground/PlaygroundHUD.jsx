@@ -269,6 +269,15 @@ const PlaygroundHUD = ({ isLoaded, api }) => {
 
             {/* Engine controls */}
             <div className="flex flex-col gap-2 pointer-events-auto">
+              <button
+                type="button"
+                onClick={() => api.current.resetCar()}
+                aria-label="Return car to hangar (key R)"
+                title="Return to hangar (R)"
+                className="flex items-center justify-center w-11 h-11 rounded-xl border bg-black/65 border-white/15 text-white/80 hover:text-white hover:bg-white/10 backdrop-blur-xl transition font-mono text-[9px] font-bold tracking-wider"
+              >
+                BASE
+              </button>
               {soundSupported && (
                 <button
                   type="button"
@@ -312,7 +321,7 @@ const PlaygroundHUD = ({ isLoaded, api }) => {
             <span>·</span>
             <span>SPACE rev</span>
             <span>·</span>
-            <span>Q E indicators · H hazards · L lights · Z C doors</span>
+            <span>Q E indicators · H hazards · L lights · Z C doors · R hangar</span>
             <span className="hidden md:inline">·</span>
             <span className="hidden md:inline">🖱 Drag to orbit</span>
           </div>
