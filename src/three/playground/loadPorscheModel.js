@@ -309,6 +309,9 @@ export default async function loadPorscheModel({ renderer, scene, camera, floorY
     parts: parts.parts,
     slots: CAR_SLOTS,
     getSlotVersions: () => ({ ...slotVersions }),
+    setSlotVersionLabel(slotId, versionId) {
+      if (slotId in slotVersions) slotVersions[slotId] = versionId;
+    },
     selectSlotVersion,
     swapPart,
     doors: parts.doors,

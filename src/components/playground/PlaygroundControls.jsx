@@ -4,6 +4,7 @@ const views = [
   { id: 'side', label: 'Side' },
   { id: 'rear', label: 'Rear' },
   { id: 'top', label: 'Top' },
+  { id: 'storage', label: 'Storage' },
 ];
 
 const PlaygroundControls = ({ api, isLoaded, activeView, onViewChange }) => {

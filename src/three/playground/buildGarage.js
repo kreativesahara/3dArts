@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Reflector } from 'three/examples/jsm/objects/Reflector';
+import { disposeObject } from './disposeObject';
 
 /* ── Room dimensions (shared with physics + camera) ─────────── */
 export const GARAGE = {
@@ -250,9 +251,9 @@ export default function buildGarage(scene) {
 
   const tubePositions = [
     { x: -3, z: -4 },
-    { x:  3, z: -4 },
-    { x: -3, z:  3 },
-    { x:  3, z:  3 },
+    { x: 3, z: -4 },
+    { x: -3, z: 3 },
+    { x: 3, z: 3 },
   ];
 
   const bracketGeo = new THREE.BoxGeometry(6.4, 0.08, 0.3);
@@ -392,6 +393,137 @@ export default function buildGarage(scene) {
     tire.position.set(7.5, floorY + 0.2 + yOff, 3);
     scene.add(tire);
     assets.push(tire);
+  });
+
+  // ── Parts Storage Bay (left wall: racks + inspection pedestal) ──
+  const rackX = -8.2;
+  const rackZ0 = -5.6;
+  const rackLen = 6.6;
+  const rackDepth = 1.3;
+  const rackH = 4.4;
+  const rackZC = rackZ0 + rackLen / 2;
+  const rackSteelMat = new THREE.MeshStandardMaterial({ color: 0x1e2230, roughness: 0.55, metalness: 0.65 });
+  const shelfMat = new THREE.MeshStandardMaterial({ color: 0x262b3b, roughness: 0.72, metalness: 0.35 });
+  const rackLedMat = new THREE.MeshStandardMaterial({
+    color: 0x00d4ff,
+    emissive: 0x00d4ff,
+    emissiveIntensity: 1.15,
+    roughness: 0.3,
+  });
+
+  // Vertical steel uprights (4 pairs along Z)
+  const postGeo = new THREE.BoxGeometry(0.1, rackH, 0.1);
+  for (let i = 0; i < 4; i++) {
+    const pz = rackZ0 + (rackLen * i) / 3;
+    for (const dx of [-rackDepth / 2 + 0.06, rackDepth / 2 - 0.06]) {
+      const post = new THREE.Mesh(postGeo, rackSteelMat);
+      post.position.set(rackX + dx, floorY + rackH / 2, pz);
+      scene.add(post);
+      assets.push(post);
+    }
+  }
+
+  // 3 steel shelf decks + under-shelf cyan LED trim
+  const shelfYLevels = [floorY + 0.4, floorY + 1.85, floorY + 3.3];
+  const shelfGeo = new THREE.BoxGeometry(rackDepth, 0.08, rackLen + 0.12);
+  const shelfLedGeo = new THREE.BoxGeometry(0.03, 0.03, rackLen);
+  for (const sy of shelfYLevels) {
+    const shelf = new THREE.Mesh(shelfGeo, shelfMat);
+    shelf.position.set(rackX, sy, rackZC);
+    shelf.receiveShadow = true;
+    scene.add(shelf);
+    assets.push(shelf);
+
+    const led = new THREE.Mesh(shelfLedGeo, rackLedMat);
+    led.position.set(rackX + rackDepth / 2 + 0.01, sy - 0.03, rackZC);
+    scene.add(led);
+    assets.push(led);
+  }
+
+  // Backlit overhead "PARTS STORAGE" bay header facing into the garage (+X)
+  const storageSignCanvas = document.createElement('canvas');
+  storageSignCanvas.width = 1024;
+  storageSignCanvas.height = 192;
+  const stCtx = storageSignCanvas.getContext('2d');
+  stCtx.clearRect(0, 0, 1024, 192);
+  stCtx.fillStyle = '#0c101b';
+  stCtx.fillRect(0, 0, 1024, 192);
+  stCtx.strokeStyle = 'rgba(0, 212, 255, 0.45)';
+  stCtx.lineWidth = 6;
+  stCtx.strokeRect(10, 10, 1004, 172);
+  stCtx.textAlign = 'center';
+  stCtx.textBaseline = 'middle';
+  stCtx.shadowColor = '#00d4ff';
+  stCtx.shadowBlur = 18;
+  stCtx.fillStyle = '#e6f6ff';
+  stCtx.font = 'bold 60px Michroma, sans-serif';
+  stCtx.fillText(' STORAGE   BAY ', 512, 96);
+  const storageSignTex = new THREE.CanvasTexture(storageSignCanvas);
+  storageSignTex.colorSpace = THREE.SRGBColorSpace;
+  storageSignTex.anisotropy = 4;
+  const storageHeader = new THREE.Mesh(
+    new THREE.PlaneGeometry(rackLen, 0.9),
+    new THREE.MeshBasicMaterial({ map: storageSignTex })
+  );
+  storageHeader.rotation.y = Math.PI / 2;
+  storageHeader.position.set(rackX + rackDepth / 2 + 0.02, floorY + rackH + 0.35, rackZC);
+  scene.add(storageHeader);
+  assets.push(storageHeader);
+
+  // Storage inspection turntable pedestal at front end of storage bay
+  const pedX = -7.65;
+  const pedZ = 2.6;
+  const pedBase = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.95, 1.1, 0.72, 8),
+    rackSteelMat
+  );
+  pedBase.position.set(pedX, floorY + 0.36, pedZ);
+  pedBase.receiveShadow = true;
+  scene.add(pedBase);
+  assets.push(pedBase);
+
+  const pedRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.96, 0.025, 8, 32),
+    rackLedMat
+  );
+  pedRing.rotation.x = Math.PI / 2;
+  pedRing.position.set(pedX, floorY + 0.73, pedZ);
+  scene.add(pedRing);
+  assets.push(pedRing);
+
+  // Dynamic group for rack thumbnails & spinning inspection preview (excluded from matrix freeze)
+  const storageRackGroup = new THREE.Group();
+  storageRackGroup.name = 'StorageRackParts';
+  scene.add(storageRackGroup);
+
+  const storageStage = new THREE.Group();
+  storageStage.name = 'StorageInspectionStage';
+  storageStage.position.set(pedX, floorY + 1.48, pedZ);
+  scene.add(storageStage);
+
+  const shelfSlots = [
+    // Middle shelf (eye-level first!)
+    new THREE.Vector3(rackX + 0.08, shelfYLevels[1] + 0.56, rackZ0 + 5.45),
+    new THREE.Vector3(rackX + 0.08, shelfYLevels[1] + 0.56, rackZ0 + 3.3),
+    new THREE.Vector3(rackX + 0.08, shelfYLevels[1] + 0.56, rackZ0 + 1.15),
+    // Top shelf
+    new THREE.Vector3(rackX + 0.08, shelfYLevels[2] + 0.56, rackZ0 + 5.45),
+    new THREE.Vector3(rackX + 0.08, shelfYLevels[2] + 0.56, rackZ0 + 3.3),
+    new THREE.Vector3(rackX + 0.08, shelfYLevels[2] + 0.56, rackZ0 + 1.15),
+    // Bottom shelf
+    new THREE.Vector3(rackX + 0.08, shelfYLevels[0] + 0.56, rackZ0 + 5.45),
+    new THREE.Vector3(rackX + 0.08, shelfYLevels[0] + 0.56, rackZ0 + 3.3),
+    new THREE.Vector3(rackX + 0.08, shelfYLevels[0] + 0.56, rackZ0 + 1.15),
+  ];
+
+  // Sleek display cradles under every rack slot
+  const padGeo = new THREE.BoxGeometry(0.95, 0.04, 1.45);
+  shelfSlots.forEach((pt, idx) => {
+    const tierY = shelfYLevels[idx < 3 ? 1 : idx < 6 ? 2 : 0];
+    const pad = new THREE.Mesh(padGeo, rackSteelMat);
+    pad.position.set(pt.x, tierY + 0.06, pt.z);
+    scene.add(pad);
+    assets.push(pad);
   });
 
   const doorHalfW = GARAGE.doorHalfW;
@@ -579,6 +711,7 @@ export default function buildGarage(scene) {
   };
   const obstacles = [
     { minX: -8.6, maxX: -4.4, minZ: -D / 2, maxZ: -D / 2 + 2.0 },          // workbench
+    { minX: -W / 2, maxX: -6.5, minZ: -5.8, maxZ: 3.8 },                    // parts storage bay & pedestal
     { minX: 6.5, maxX: 8.4, minZ: -D / 2 + 1.0, maxZ: -D / 2 + 2.7 },      // oil drums
     { minX: 6.9, maxX: 8.1, minZ: 2.4, maxZ: 3.6 },                        // tyre stack
     { minX: -W / 2, maxX: -doorHalfW, minZ: D / 2 - 0.35, maxZ: D / 2 + 0.35 }, // front left pier
@@ -596,6 +729,39 @@ export default function buildGarage(scene) {
     obj.matrixAutoUpdate = false;
   }
 
+  let storageStageOwned = false;
+
+  function fitObjectToBox(obj, maxExtent) {
+    obj.position.set(0, 0, 0);
+    obj.rotation.set(0, 0, 0);
+    obj.scale.set(1, 1, 1);
+    obj.updateMatrixWorld(true);
+    const b = new THREE.Box3().setFromObject(obj);
+    if (b.isEmpty()) return;
+    const sz = b.getSize(new THREE.Vector3());
+    const c = b.getCenter(new THREE.Vector3());
+    const m = Math.max(sz.x, sz.y, sz.z, 1e-4);
+    const s = maxExtent / m;
+    obj.scale.setScalar(s);
+    obj.position.set(-c.x * s, -c.y * s, -c.z * s);
+  }
+
+  function clearGroupChildren(group, defaultOwned) {
+    while (group.children.length > 0) {
+      const child = group.children[0];
+      group.remove(child);
+      const isOwned = child.userData?.ownedStorageItem ?? defaultOwned;
+      if (isOwned) {
+        child.traverse((o) => {
+          if (!o.isMesh) return;
+          const mats = Array.isArray(o.material) ? o.material : [o.material];
+          mats.forEach((m) => { if (m) m.envMap = null; });
+        });
+        disposeObject(child);
+      }
+    }
+  }
+
   return {
     assets,
     reflector,
@@ -605,6 +771,36 @@ export default function buildGarage(scene) {
     shadowOpacity: shadowPlaneMat.opacity,
     tubeMaterial: tubeMat,
     tubeEmissive: tubeMat.emissiveIntensity,
+    storageRackGroup,
+    storageSlotCount: shelfSlots.length,
+    setStoragePreview(object3D, { owned = false } = {}) {
+      clearGroupChildren(storageStage, storageStageOwned);
+      storageStageOwned = owned;
+      if (!object3D) return;
+      fitObjectToBox(object3D, 1.55);
+      storageStage.rotation.y = 0.4;
+      storageStage.add(object3D);
+    },
+    setStorageRackItems(entries) {
+      clearGroupChildren(storageRackGroup, false);
+      entries.slice(0, shelfSlots.length).forEach((entry, i) => {
+        if (!entry) return;
+        const obj = entry.node || entry;
+        const wrap = new THREE.Group();
+        wrap.userData.ownedStorageItem = !!entry.owned;
+        wrap.userData.storageItem = entry.meta || null;
+        fitObjectToBox(obj, 1.12);
+        wrap.position.copy(shelfSlots[i]);
+        wrap.rotation.y = Math.PI / 2;
+        wrap.add(obj);
+        storageRackGroup.add(wrap);
+      });
+    },
+    updateStorage(dt) {
+      if (storageStage.children.length > 0) {
+        storageStage.rotation.y += dt * 0.65;
+      }
+    },
     isBayDoorOpen: () => bayDoorTarget === 1,
     setBayDoorOpen(open, { instant = false } = {}) {
       bayDoorTarget = open ? 1 : 0;
@@ -627,6 +823,8 @@ export default function buildGarage(scene) {
     },
     dispose() {
       disposed = true;
+      clearGroupChildren(storageStage, storageStageOwned);
+      clearGroupChildren(storageRackGroup, false);
     },
   };
 }

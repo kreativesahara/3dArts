@@ -1,7 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { CAR_SLOTS, CUSTOMIZABLE_SLOTS } from '../../three/playground/carSlots';
 import { isModelCached } from '../../three/playground/modelCache';
+import {
+  deleteStoredPart,
+  listStoredParts,
+  parseUploadedPart,
+  saveStoredPart,
+} from '../../three/playground/partStorage';
 
 const formatBytes = (bytes) => {
   if (!bytes) return '0 KB';
@@ -9,17 +15,35 @@ const formatBytes = (bytes) => {
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 };
 
+const UPLOADABLE_SLOTS = Object.values(CAR_SLOTS).map((s) => ({ id: s.id, label: s.label }));
+
+const BUILTIN_STORAGE_CATALOG = [
+  { slotId: 'wing', equipSlots: ['wing'], versionId: 'track_high', title: 'Track High-Mount Wing' },
+  { slotId: 'front_bumper', equipSlots: ['front_bumper'], versionId: 'carbon_aero', title: 'Carbon Aero Bumper' },
+  { slotId: 'bonnet', equipSlots: ['bonnet'], versionId: 'painted', title: 'Body-Color Hood' },
+  { slotId: 'wheel_FL', equipSlots: ['wheel_FL', 'wheel_FR', 'wheel_RL', 'wheel_RR'], versionId: 'satin_gold', title: 'Satin Aurum Wheels' },
+  { slotId: 'caliper_FL', equipSlots: ['caliper_FL', 'caliper_FR', 'caliper_RL', 'caliper_RR'], versionId: 'pccb_yellow', title: 'PCCB Yellow Calipers' },
+];
+
 const CarSlotsPanel = ({ api, isLoaded }) => {
   const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState('slots'); // 'slots' | 'storage'
   const [activeGroupId, setActiveGroupId] = useState(CUSTOMIZABLE_SLOTS[0].id);
   const [versions, setVersions] = useState({});
-  const [loading, setLoading] = useState(null); // { groupId, versionId, loaded, total }
+  const [loading, setLoading] = useState(null); // { label, loaded, total }
+  const [storedParts, setStoredParts] = useState([]);
+  const [uploadSlotId, setUploadSlotId] = useState('front_bumper');
+  const [autoFit, setAutoFit] = useState(true);
+  const [dragOver, setDragOver] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [statusMsg, setStatusMsg] = useState('');
+  const fileInputRef = useRef(null);
 
   useEffect(() => {
     if (!isLoaded) return;
     const v = api.current?.getSlotVersions?.();
     if (v) setVersions(v);
+    listStoredParts().then(setStoredParts);
   }, [api, isLoaded]);
 
   if (!isLoaded) return null;
@@ -29,17 +53,16 @@ const CarSlotsPanel = ({ api, isLoaded }) => {
   if (!primarySlot) return null;
 
   const currentVersionId = versions[primarySlot.id] || primarySlot.defaultVersion;
-  const totalBytes = primarySlot.versions.reduce((sum, v) => sum + (v.id === 'stock' ? 0 : v.bytes), 0);
-  void totalBytes;
 
   const pickVersion = async (versionId) => {
     if (loading) return;
     setErrorMsg('');
+    setStatusMsg('');
     const targetSlots = group.slots;
     const partTotals = targetSlots.map((id) => CAR_SLOTS[id]?.versions.find((v) => v.id === versionId)?.bytes || 0);
     const knownTotal = partTotals.reduce((a, b) => a + b, 0);
 
-    setLoading({ groupId: group.id, versionId, loaded: 0, total: knownTotal });
+    setLoading({ label: `${group.id}:${versionId}`, loaded: 0, total: knownTotal });
     try {
       const doneBytes = new Array(targetSlots.length).fill(0);
       await Promise.all(
@@ -60,6 +83,110 @@ const CarSlotsPanel = ({ api, isLoaded }) => {
     }
   };
 
+  const previewBuiltIn = async (slotId, versionId, label) => {
+    if (loading) return;
+    setErrorMsg('');
+    setStatusMsg('');
+    const total = CAR_SLOTS[slotId]?.versions.find((v) => v.id === versionId)?.bytes || 0;
+    setLoading({ label: `preview:${slotId}:${versionId}`, loaded: 0, total });
+    try {
+      await api.current?.previewStoragePart?.(
+        { slotId, versionId, focus: true },
+        ({ loaded, total: t }) => setLoading((prev) => (prev ? { ...prev, loaded, total: total || t } : prev))
+      );
+      setStatusMsg(`Inspecting ${label} on Storage Pedestal`);
+    } catch {
+      setErrorMsg('Failed to load part preview.');
+    } finally {
+      setLoading(null);
+    }
+  };
+
+  const handleUploadFile = async (file) => {
+    if (!file || loading) return;
+    if (!/\.(glb|gltf)$/i.test(file.name)) {
+      setErrorMsg('Please upload a .glb or .gltf 3D part file.');
+      return;
+    }
+    setErrorMsg('');
+    setStatusMsg('');
+    setLoading({ label: `upload:${file.name}`, loaded: file.size * 0.5, total: file.size });
+    try {
+      const buffer = await file.arrayBuffer();
+      const parsed = await parseUploadedPart(buffer, { slotId: uploadSlotId, autoFit, fileName: file.name });
+      const record = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        name: file.name.replace(/\.(glb|gltf)$/i, ''),
+        fileName: file.name,
+        slotId: uploadSlotId,
+        bytes: buffer.byteLength,
+        size: parsed.size,
+        meshCount: parsed.meshCount,
+        autoFit,
+        createdAt: Date.now(),
+        buffer,
+      };
+      await saveStoredPart(record);
+      setStoredParts((prev) => [record, ...prev]);
+      await api.current?.refreshStorageRack?.();
+      await api.current?.previewStoragePart?.({
+        slotId: record.slotId,
+        buffer: record.buffer,
+        autoFit: record.autoFit,
+        fileName: record.fileName,
+        focus: true,
+      });
+      setStatusMsg(`Stored "${record.name}" on rack (${formatBytes(record.bytes)})`);
+    } catch (err) {
+      setErrorMsg(err?.message || 'Could not parse uploaded 3D part.');
+    } finally {
+      setLoading(null);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleMountCustom = async (item) => {
+    if (loading) return;
+    setErrorMsg('');
+    setStatusMsg('');
+    setLoading({ label: `mount:${item.id}`, loaded: item.bytes, total: item.bytes });
+    try {
+      const ok = await api.current?.mountUploadedPart?.(item);
+      if (ok) {
+        const updated = api.current?.getSlotVersions?.();
+        if (updated) setVersions(updated);
+        setStatusMsg(`Mounted "${item.name}" to ${CAR_SLOTS[item.slotId]?.label || item.slotId}`);
+      } else {
+        setErrorMsg('Unable to mount uploaded part onto slot.');
+      }
+    } catch {
+      setErrorMsg('Failed to mount uploaded part.');
+    } finally {
+      setLoading(null);
+    }
+  };
+
+  const handleViewCustom = async (item) => {
+    if (loading) return;
+    setErrorMsg('');
+    setStatusMsg('');
+    await api.current?.previewStoragePart?.({
+      slotId: item.slotId,
+      buffer: item.buffer,
+      autoFit: item.autoFit,
+      fileName: item.fileName,
+      focus: true,
+    });
+    setStatusMsg(`Inspecting "${item.name}" in Storage Bay`);
+  };
+
+  const handleDeleteCustom = async (id) => {
+    await deleteStoredPart(id);
+    setStoredParts((prev) => prev.filter((p) => p.id !== id));
+    await api.current?.refreshStorageRack?.();
+    setStatusMsg('Removed part from garage storage.');
+  };
+
   const progressPct =
     loading && loading.total > 0 ? Math.min(100, Math.round((loading.loaded / loading.total) * 100)) : 0;
 
@@ -77,104 +204,315 @@ const CarSlotsPanel = ({ api, isLoaded }) => {
         className="w-full flex items-center justify-between px-1 text-left"
       >
         <span className="text-white/40 text-[9px] font-mono uppercase tracking-widest">
-          Slots · <span className="text-white/75">{CUSTOMIZABLE_SLOTS.length} Swappable</span>
+          Parts & Storage · <span className="text-white/75">{storedParts.length > 0 ? `${storedParts.length} Saved` : 'Bay B'}</span>
         </span>
         <span className="font-mono text-[10px] text-white/60">{open ? '−' : '+'}</span>
       </button>
 
       {open && (
         <div className="mt-2.5 flex flex-col gap-2.5">
-          {/* Slot selector pills */}
-          <div className="grid grid-cols-2 gap-1">
-            {CUSTOMIZABLE_SLOTS.map((g) => {
-              const s = CAR_SLOTS[g.slots[0]];
-              const activeVer = versions[g.slots[0]] || s?.defaultVersion;
-              const customized = activeVer && activeVer !== s?.defaultVersion;
-              const selected = g.id === group.id;
-              return (
-                <button
-                  key={g.id}
-                  type="button"
-                  onClick={() => {
-                    setActiveGroupId(g.id);
-                    setErrorMsg('');
-                  }}
-                  className={`px-2 py-1.5 rounded-lg text-[11px] font-medium text-left truncate border transition
-                    ${selected
-                      ? 'bg-white text-black border-white font-semibold'
-                      : customized
-                        ? 'bg-accent-secondary/15 border-accent-secondary/40 text-cyan-200 hover:bg-accent-secondary/25'
-                        : 'bg-white/5 border-white/10 text-white/75 hover:bg-white/10 hover:text-white'}`}
-                >
-                  {g.label}
-                </button>
-              );
-            })}
+          {/* Slots / Storage tabs */}
+          <div className="grid grid-cols-2 gap-1 bg-white/5 p-1 rounded-xl">
+            <button
+              type="button"
+              onClick={() => {
+                setTab('slots');
+                setErrorMsg('');
+              }}
+              className={`py-1.5 rounded-lg text-[11px] font-semibold transition
+                ${tab === 'slots' ? 'bg-white text-black' : 'text-white/70 hover:text-white'}`}
+            >
+              Slots
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setTab('storage');
+                setErrorMsg('');
+              }}
+              className={`py-1.5 rounded-lg text-[11px] font-semibold transition
+                ${tab === 'storage' ? 'bg-white text-black' : 'text-white/70 hover:text-white'}`}
+            >
+              Storage ({storedParts.length})
+            </button>
           </div>
 
-          {/* Slot mount + size readout */}
-          <div className="px-2 py-1.5 rounded-lg bg-white/[0.04] border border-white/10 font-mono text-[9px] text-white/45 flex flex-col gap-0.5">
-            <div className="flex justify-between">
-              <span>MOUNT</span>
-              <span className="text-white/70">
-                [{primarySlot.mount.map((n) => n.toFixed(2)).join(', ')}] m
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span>SIZE</span>
-              <span className="text-white/70">
-                {primarySlot.size.map((n) => n.toFixed(2)).join(' × ')} m
-              </span>
-            </div>
-          </div>
+          {tab === 'slots' && (
+            <>
+              <div className="grid grid-cols-2 gap-1">
+                {CUSTOMIZABLE_SLOTS.map((g) => {
+                  const s = CAR_SLOTS[g.slots[0]];
+                  const activeVer = versions[g.slots[0]] || s?.defaultVersion;
+                  const customized = activeVer && activeVer !== s?.defaultVersion;
+                  const selected = g.id === group.id;
+                  return (
+                    <button
+                      key={g.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveGroupId(g.id);
+                        setErrorMsg('');
+                      }}
+                      className={`px-2 py-1.5 rounded-lg text-[11px] font-medium text-left truncate border transition
+                        ${selected
+                          ? 'bg-white text-black border-white font-semibold'
+                          : customized
+                            ? 'bg-accent-secondary/15 border-accent-secondary/40 text-cyan-200 hover:bg-accent-secondary/25'
+                            : 'bg-white/5 border-white/10 text-white/75 hover:bg-white/10 hover:text-white'}`}
+                    >
+                      {g.label}
+                    </button>
+                  );
+                })}
+              </div>
 
-          {/* Versions for the selected slot */}
-          <div className="flex flex-col gap-1">
-            {primarySlot.versions.map((ver) => {
-              const isCurrent = currentVersionId === ver.id;
-              const isBusy = loading?.groupId === group.id && loading?.versionId === ver.id;
-              const cached = !ver.url || isModelCached(ver.url);
-              const multiCount = group.slots.length;
-              const sizeBytes = multiCount > 1
-                ? group.slots.reduce((s, id) => s + (CAR_SLOTS[id]?.versions.find((v) => v.id === ver.id)?.bytes || 0), 0)
-                : ver.bytes;
+              <div className="px-2 py-1.5 rounded-lg bg-white/[0.04] border border-white/10 font-mono text-[9px] text-white/45 flex flex-col gap-0.5">
+                <div className="flex justify-between">
+                  <span>MOUNT</span>
+                  <span className="text-white/70">[{primarySlot.mount.map((n) => n.toFixed(2)).join(', ')}] m</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>SIZE</span>
+                  <span className="text-white/70">{primarySlot.size.map((n) => n.toFixed(2)).join(' × ')} m</span>
+                </div>
+              </div>
 
-              return (
+              <div className="flex flex-col gap-1">
+                {primarySlot.versions.map((ver) => {
+                  const isCurrent = currentVersionId === ver.id;
+                  const isBusy = loading?.label === `${group.id}:${ver.id}`;
+                  const cached = !ver.url || isModelCached(ver.url);
+                  const multiCount = group.slots.length;
+                  const sizeBytes = multiCount > 1
+                    ? group.slots.reduce((s, id) => s + (CAR_SLOTS[id]?.versions.find((v) => v.id === ver.id)?.bytes || 0), 0)
+                    : ver.bytes;
+
+                  return (
+                    <div key={ver.id} className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={!!loading}
+                        onClick={() => pickVersion(ver.id)}
+                        className={`flex-1 min-w-0 flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border text-xs transition
+                          ${isCurrent
+                            ? 'bg-white/15 border-white/45 text-white font-semibold'
+                            : 'bg-black/40 border-white/10 text-white/75 hover:bg-white/10 hover:text-white disabled:opacity-50'}`}
+                      >
+                        <span className="truncate">{ver.label}</span>
+                        <span className="font-mono text-[9px] text-white/50 flex-shrink-0">
+                          {isBusy
+                            ? `${progressPct}%`
+                            : ver.url === null
+                              ? 'NONE'
+                              : cached
+                                ? `${formatBytes(sizeBytes)} · READY`
+                                : formatBytes(sizeBytes)}
+                        </span>
+                      </button>
+                      {ver.url && (
+                        <button
+                          type="button"
+                          disabled={!!loading}
+                          onClick={() => previewBuiltIn(primarySlot.id, ver.id, ver.label)}
+                          title="Inspect in Storage Bay"
+                          aria-label={`View ${ver.label} in Storage Bay`}
+                          className="px-2 py-2 rounded-xl border border-white/10 bg-black/40 text-white/60 hover:text-cyan-200 hover:border-cyan-400/40 text-[10px] font-mono transition"
+                        >
+                          BAY
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
+
+          {tab === 'storage' && (
+            <div className="flex flex-col gap-2.5">
+              <button
+                type="button"
+                onClick={() => api.current?.setCameraView?.('storage')}
+                className="w-full py-1.5 px-2.5 rounded-xl border border-cyan-400/40 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25 font-mono text-[10px] uppercase tracking-wider transition"
+              >
+                Focus Garage Storage Bay
+              </button>
+
+              {/* Upload section */}
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragOver(true);
+                }}
+                onDragLeave={() => setDragOver(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragOver(false);
+                  handleUploadFile(e.dataTransfer?.files?.[0]);
+                }}
+                className={`p-2 rounded-xl border border-dashed transition flex flex-col gap-1.5
+                  ${dragOver ? 'border-cyan-400 bg-cyan-500/15' : 'border-white/20 bg-white/[0.03]'}`}
+              >
+                <div className="flex items-center justify-between gap-1.5">
+                  <label htmlFor="upload-slot-select" className="font-mono text-[9px] text-white/45 uppercase">
+                    Slot
+                  </label>
+                  <select
+                    id="upload-slot-select"
+                    value={uploadSlotId}
+                    onChange={(e) => setUploadSlotId(e.target.value)}
+                    className="flex-1 bg-black/80 border border-white/15 rounded-lg px-1.5 py-1 text-[11px] text-white focus:outline-none focus:border-cyan-400"
+                  >
+                    {UPLOADABLE_SLOTS.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <label className="flex items-center gap-1.5 text-[10px] text-white/65 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={autoFit}
+                    onChange={(e) => setAutoFit(e.target.checked)}
+                    className="accent-cyan-400"
+                  />
+                  Auto-fit uploaded size to slot
+                </label>
+
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".glb,.gltf"
+                  onChange={(e) => handleUploadFile(e.target.files?.[0])}
+                  className="hidden"
+                />
                 <button
-                  key={ver.id}
                   type="button"
                   disabled={!!loading}
-                  onClick={() => pickVersion(ver.id)}
-                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border text-xs transition
-                    ${isCurrent
-                      ? 'bg-white/15 border-white/45 text-white font-semibold'
-                      : 'bg-black/40 border-white/10 text-white/75 hover:bg-white/10 hover:text-white disabled:opacity-50'}`}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="w-full py-1.5 rounded-lg bg-white text-black font-semibold text-[11px] hover:brightness-90 disabled:opacity-50 transition"
                 >
-                  <span className="truncate">{ver.label}</span>
-                  <span className="font-mono text-[9px] text-white/50 flex-shrink-0">
-                    {isBusy
-                      ? `${progressPct}%`
-                      : ver.url === null
-                        ? 'NONE'
-                        : cached
-                          ? `${formatBytes(sizeBytes)} · READY`
-                          : formatBytes(sizeBytes)}
-                  </span>
+                  + Upload Part (.GLB / .GLTF)
                 </button>
-              );
-            })}
-          </div>
+              </div>
 
-          {loading && (
-            <div className="w-full h-1 rounded-full bg-white/10 overflow-hidden" role="progressbar" aria-valuenow={progressPct} aria-valuemin={0} aria-valuemax={100}>
-              <div
-                className="h-full bg-accent-secondary transition-all duration-150"
-                style={{ width: `${progressPct}%` }}
-              />
+              {/* Uploaded custom parts */}
+              {storedParts.length > 0 && (
+                <div className="flex flex-col gap-1 max-h-40 overflow-y-auto pr-0.5">
+                  <span className="font-mono text-[9px] text-white/40 uppercase tracking-wider px-0.5">
+                    Uploaded Storage ({storedParts.length})
+                  </span>
+                  {storedParts.map((item) => {
+                    const mounted = versions[item.slotId] === `custom:${item.id}`;
+                    return (
+                      <div
+                        key={item.id}
+                        className={`p-2 rounded-xl border text-xs flex flex-col gap-1.5
+                          ${mounted ? 'bg-cyan-500/15 border-cyan-400/50' : 'bg-black/45 border-white/10'}`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-medium text-white truncate">{item.name}</span>
+                          <span className="font-mono text-[9px] text-white/45 flex-shrink-0">{formatBytes(item.bytes)}</span>
+                        </div>
+                        <div className="flex items-center justify-between gap-1 text-[9px] font-mono text-white/50">
+                          <span className="truncate">{CAR_SLOTS[item.slotId]?.label || item.slotId}</span>
+                          <div className="flex gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleViewCustom(item)}
+                              className="px-1.5 py-0.5 rounded border border-white/15 text-white/75 hover:text-cyan-200"
+                            >
+                              View
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleMountCustom(item)}
+                              className="px-1.5 py-0.5 rounded border border-white/15 bg-white/10 text-white hover:bg-white hover:text-black"
+                            >
+                              {mounted ? 'Mounted' : 'Mount'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteCustom(item.id)}
+                              aria-label={`Delete ${item.name}`}
+                              className="px-1.5 py-0.5 rounded border border-red-400/25 text-red-300/80 hover:bg-red-500/20"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Built-in spares in storage */}
+              <div className="flex flex-col gap-1">
+                <span className="font-mono text-[9px] text-white/40 uppercase tracking-wider px-0.5">
+                  3D Rack Spares (Download / Equip)
+                </span>
+                {BUILTIN_STORAGE_CATALOG.map((sp) => {
+                  const glbUrl = CAR_SLOTS[sp.slotId]?.versions.find((v) => v.id === sp.versionId)?.url;
+                  return (
+                    <div
+                      key={`${sp.slotId}-${sp.versionId}`}
+                      className="px-2 py-1.5 rounded-lg bg-black/40 border border-white/10 flex items-center justify-between gap-1 text-[10px]"
+                    >
+                      <span className="text-white/75 truncate">{sp.title}</span>
+                      <div className="flex gap-1 font-mono text-[9px]">
+                        <button
+                          type="button"
+                          disabled={!!loading}
+                          onClick={() => previewBuiltIn(sp.slotId, sp.versionId, sp.title)}
+                          className="px-1.5 py-0.5 rounded border border-white/15 text-white/70 hover:text-cyan-200"
+                        >
+                          View
+                        </button>
+                        {glbUrl && (
+                          <a
+                            href={glbUrl}
+                            download={`${sp.slotId}-${sp.versionId}.glb`}
+                            title="Download 3D GLB part file"
+                            className="px-1.5 py-0.5 rounded border border-white/15 text-white/70 hover:text-white"
+                          >
+                            GLB
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          disabled={!!loading}
+                          onClick={() =>
+                            Promise.all(
+                              sp.equipSlots.map((id) => api.current?.setSlotVersion?.(id, sp.versionId))
+                            ).then(() => {
+                              const u = api.current?.getSlotVersions?.();
+                              if (u) setVersions(u);
+                              setStatusMsg(`Mounted ${sp.title}`);
+                            })
+                          }
+                          className="px-1.5 py-0.5 rounded border border-white/15 bg-white/10 text-white hover:bg-white hover:text-black"
+                        >
+                          Equip
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
 
-          {errorMsg && <p className="text-[10px] font-mono text-red-400 px-1">{errorMsg}</p>}
+          {loading && (
+            <div className="w-full h-1 rounded-full bg-white/10 overflow-hidden" role="progressbar" aria-valuenow={progressPct} aria-valuemin={0} aria-valuemax={100}>
+              <div className="h-full bg-accent-secondary transition-all duration-150" style={{ width: `${progressPct}%` }} />
+            </div>
+          )}
+
+          {statusMsg && <p className="text-[10px] font-mono text-cyan-300 px-0.5 truncate">{statusMsg}</p>}
+          {errorMsg && <p className="text-[10px] font-mono text-red-400 px-0.5">{errorMsg}</p>}
         </div>
       )}
     </motion.div>

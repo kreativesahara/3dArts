@@ -16,6 +16,8 @@ import { createAudioContext, createEngineSound } from './engineSound';
 import { createExhaustFx } from './exhaustFx';
 import { createCollisionFx } from './collisionFx';
 import { createCarElectrics, createElectricLights } from './carElectrics';
+import { loadSlotVersion } from './carSlots';
+import { listStoredParts, parseUploadedPart } from './partStorage';
 import { disposeObject } from './disposeObject';
 import { clamp, easeInOutSine, isMobileViewport, prefersReducedMotion } from './math';
 
@@ -74,6 +76,10 @@ const idleApi = () => ({
   swapCarPart: () => false,
   getSlotVersions: () => ({}),
   setSlotVersion: async () => false,
+  previewStoragePart: async () => false,
+  mountUploadedPart: async () => false,
+  refreshStorageRack: async () => { },
+  clearStoragePreview: () => { },
   subscribeElectrics: () => () => { },
   getElectrics: () => null,
   cameraMode: 'intro',
@@ -364,7 +370,164 @@ export default function useGarageScene(options = {}) {
         }
         return ok;
       },
+      async previewStoragePart({ slotId, versionId, buffer, autoFit = true, fileName, focus = true }, onProgress) {
+        let previewNode = null;
+        if (buffer) {
+          const parsed = await parseUploadedPart(buffer, { slotId, autoFit, fileName });
+          previewNode = parsed.node;
+        } else if (slotId && versionId) {
+          const res = await loadSlotVersion(slotId, versionId, { onProgress, signal });
+          if (!res || signal.aborted) return false;
+          previewNode = res.node;
+        }
+        if (signal.aborted) return false;
+        if (previewNode) applyPartLook(previewNode);
+        garage.setStoragePreview(previewNode, { owned: true });
+        if (focus) cameraRig.setView('storage', car);
+        return true;
+      },
+      refreshStorageRack,
+      async mountUploadedPart({ id, slotId, buffer, autoFit = true, fileName }) {
+        if (!car || !buffer || !slotId) return false;
+        const parsed = await parseUploadedPart(buffer, { slotId, autoFit, fileName });
+        if (signal.aborted) return false;
+        const ok = car.swapPart(slotId, parsed.node);
+        if (ok) {
+          car.setSlotVersionLabel?.(slotId, `custom:${id}`);
+          if (reveal.done) lighting.setEnvTargets(car.cleanMaterials);
+          renderer.shadowMap.needsUpdate = true;
+        }
+        return ok;
+      },
+      clearStoragePreview() {
+        garage.setStoragePreview(null, { owned: false });
+      },
     });
+
+    function cloneCleanPart(src) {
+      if (!src) return null;
+      const copy = src.clone(true);
+      copy.traverse((o) => {
+        if (o.isMesh && o.userData?.cleanMaterial) o.material = o.userData.cleanMaterial;
+      });
+      return copy;
+    }
+
+    function applyPartLook(node) {
+      if (!node) return;
+      const activeColor = car?.paintMaterials?.[0]?.color;
+      node.traverse((o) => {
+        if (!o.isMesh) return;
+        const mats = Array.isArray(o.material) ? o.material : [o.material];
+        mats.forEach((m) => {
+          if (!m) return;
+          if (envTarget?.texture && m.isMeshStandardMaterial) {
+            m.envMap = envTarget.texture;
+            m.envMapIntensity = 0.85;
+          }
+          if (m.name === 'paint' && activeColor) m.color.copy(activeColor);
+        });
+      });
+    }
+
+    const STOCK_RACK_SLOTS = [
+      'wing',
+      'front_bumper',
+      'bonnet',
+      'diffuser',
+      'wheel_FL',
+      'caliper_FL',
+      'side_intake_L',
+      'mirror_L',
+      'headlamp_L',
+      'taillamp_L',
+    ];
+
+    async function refreshStorageRack() {
+      if (!car || signal.aborted) return;
+      const entries = [];
+
+      // 1. Place all user-uploaded custom 3D models onto the primary shelves first.
+      const saved = await listStoredParts();
+      if (signal.aborted) return;
+      for (const item of saved) {
+        if (entries.length >= (garage.storageSlotCount || 9)) break;
+        try {
+          const parsed = await parseUploadedPart(item.buffer, {
+            slotId: item.slotId,
+            autoFit: item.autoFit,
+            fileName: item.fileName,
+          });
+          if (signal.aborted) return;
+          applyPartLook(parsed.node);
+          entries.push({
+            node: parsed.node,
+            owned: true,
+            meta: { kind: 'custom', item },
+          });
+        } catch {
+          /* ignore corrupt entry */
+        }
+      }
+
+      // 2. Fill remaining shelves with 3D models of the swappable car parts.
+      for (const slotId of STOCK_RACK_SLOTS) {
+        if (entries.length >= (garage.storageSlotCount || 9)) break;
+        const copy = cloneCleanPart(car.parts?.[slotId]);
+        if (!copy) continue;
+        entries.push({
+          node: copy,
+          owned: false,
+          meta: { kind: 'slot', slotId, versionId: 'stock' },
+        });
+      }
+
+      garage.setStorageRackItems(entries);
+    }
+
+    // Raycast click on 3D storage shelf items to inspect them on the pedestal.
+    const raycaster = new THREE.Raycaster();
+    const pointerNdc = new THREE.Vector2();
+    let downPt = null;
+    const onCanvasPointerDown = (e) => {
+      downPt = { x: e.clientX, y: e.clientY };
+    };
+    const onCanvasPointerUp = (e) => {
+      if (!downPt || !car || !garage.storageRackGroup) return;
+      const dist = Math.hypot(e.clientX - downPt.x, e.clientY - downPt.y);
+      downPt = null;
+      if (dist > 6 || cameraRig.isDriving) return;
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      pointerNdc.set(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1
+      );
+      raycaster.setFromCamera(pointerNdc, camera);
+      const hits = raycaster.intersectObjects(garage.storageRackGroup.children, true);
+      if (!hits.length) return;
+      let cur = hits[0].object;
+      while (cur && !cur.userData?.storageItem) cur = cur.parent;
+      const meta = cur?.userData?.storageItem;
+      if (!meta) return;
+      if (meta.kind === 'custom' && meta.item) {
+        apiRef.current.previewStoragePart({
+          slotId: meta.item.slotId,
+          buffer: meta.item.buffer,
+          autoFit: meta.item.autoFit,
+          fileName: meta.item.fileName,
+          focus: true,
+        });
+      } else if (meta.kind === 'slot') {
+        apiRef.current.previewStoragePart({
+          slotId: meta.slotId,
+          versionId: meta.versionId,
+          focus: true,
+        });
+      }
+    };
+    canvas.addEventListener('pointerdown', onCanvasPointerDown);
+    canvas.addEventListener('pointerup', onCanvasPointerUp);
 
     // ── Load the car ──────────────────────────────────────────
     emit('onLoadState', { phase: 'downloading', loaded: 0, total: 0 });
@@ -414,6 +577,10 @@ export default function useGarageScene(options = {}) {
           },
         });
         lighting.setEnvTargets([...car.cleanMaterials, ...car.holoMaterials]);
+        // Stock the 3D garage storage racks with uploaded + swappable 3D part models
+        refreshStorageRack();
+        if (car.parts?.wing) garage.setStoragePreview(cloneCleanPart(car.parts.wing), { owned: false });
+
         lights.followTarget(car.rig.position);
         renderer.shadowMap.needsUpdate = true;
         if (reducedMotion) reveal.t = 1;
@@ -510,6 +677,7 @@ export default function useGarageScene(options = {}) {
 
       aerodrome.update(dt, elapsed);
       garage.updateBayDoor(dt);
+      garage.updateStorage(dt);
       lighting.update(dt, elapsed);
 
       if (car) {
@@ -595,6 +763,8 @@ export default function useGarageScene(options = {}) {
     // ── Teardown ──────────────────────────────────────────────
     return () => {
       signal.aborted = true;
+      canvas.removeEventListener('pointerdown', onCanvasPointerDown);
+      canvas.removeEventListener('pointerup', onCanvasPointerUp);
       renderer.setAnimationLoop(null);
       resizeObserver.disconnect();
       input.dispose();

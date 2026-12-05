@@ -33,6 +33,8 @@ export const VIEW_PRESETS = {
   top: { pos: [0, 9, 1.9], look: [0, 0, 0] },
   // Establishing shot behind the car looking straight out the hangar bay onto the runway.
   drive: { pos: [-2.8, 3.4, -9.5], look: [0, 0.7, 10], world: true },
+  // Left-wall parts storage bay & rotating inspection pedestal.
+  storage: { pos: [-2.2, 2.25, 3.8], look: [-7.7, 1.0, -0.3], fixedRoom: true },
 };
 
 const CHASE = { radius: 9.8, phi: 1.15, lookAhead: 2.2, lookHeight: 0.5, holdAfterInput: 1.4 };
@@ -196,10 +198,12 @@ export function createCameraRig({ camera, controls, bounds, worldBounds = null, 
       const pos =
         name === 'drive' && isOutside
           ? fromCarFrame(new THREE.Vector3(), [-6.5, 4.2, -9.5], car)
-          : preset.world
-            ? tmp.set(...preset.pos).add(car ? car.rig.position : tmp2.set(0, 0, 0)).clone()
-            : fromCarFrame(new THREE.Vector3(), preset.pos, car);
-      const look = fromCarFrame(new THREE.Vector3(), preset.look, car);
+          : preset.fixedRoom
+            ? new THREE.Vector3(...preset.pos)
+            : preset.world
+              ? tmp.set(...preset.pos).add(car ? car.rig.position : tmp2.set(0, 0, 0)).clone()
+              : fromCarFrame(new THREE.Vector3(), preset.pos, car);
+      const look = preset.fixedRoom ? new THREE.Vector3(...preset.look) : fromCarFrame(new THREE.Vector3(), preset.look, car);
       flyTo(pos, look, name === 'drive' ? 'driveIdle' : 'free', car);
     },
 
