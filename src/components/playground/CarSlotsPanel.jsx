@@ -1,8 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { CAR_SLOTS, CUSTOMIZABLE_SLOTS } from '../../three/playground/carSlots';
+import {
+  BUILD_PRESETS,
+  CAR_SLOTS,
+  CUSTOMIZABLE_SLOTS,
+} from '../../three/playground/carSlots';
 import { isModelCached } from '../../three/playground/modelCache';
 import {
+  DEFAULT_FITMENT,
   deleteStoredPart,
   listStoredParts,
   parseUploadedPart,
@@ -27,7 +32,33 @@ const BUILTIN_STORAGE_CATALOG = [
   { slotId: 'caliper_FL', equipSlots: ['caliper_FL', 'caliper_FR', 'caliper_RL', 'caliper_RR'], versionId: 'pccb_yellow', title: 'PCCB Yellow Calipers' },
 ];
 
-const CarSlotsPanel = ({ api, isLoaded }) => {
+const LAMP_CHANNELS = {
+  headlamp: [
+    { id: 'none', label: 'Unmapped' },
+    { id: 'indicator', label: 'Indicator' },
+    { id: 'drl', label: 'DRL' },
+    { id: 'headlamp', label: 'Main Beam' },
+  ],
+  taillamp: [
+    { id: 'none', label: 'Unmapped' },
+    { id: 'rearIndicator', label: 'Indicator' },
+    { id: 'tail', label: 'Tail / Running' },
+    { id: 'brake', label: 'Brake Light' },
+    { id: 'reverse', label: 'Reverse Light' },
+  ],
+};
+
+function oppositeSlot(slotId) {
+  if (slotId.endsWith('_L')) return `${slotId.slice(0, -2)}_R`;
+  if (slotId.endsWith('_R')) return `${slotId.slice(0, -2)}_L`;
+  if (slotId.endsWith('_FL')) return `${slotId.slice(0, -3)}_FR`;
+  if (slotId.endsWith('_FR')) return `${slotId.slice(0, -3)}_FL`;
+  if (slotId.endsWith('_RL')) return `${slotId.slice(0, -3)}_RR`;
+  if (slotId.endsWith('_RR')) return `${slotId.slice(0, -3)}_RL`;
+  return null;
+}
+
+const CarSlotsPanel = ({ api, isLoaded, externalSlotPick = null, restoredBuild = null, onBuildApply }) => {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState('slots'); // 'slots' | 'storage'
   const [activeGroupId, setActiveGroupId] = useState(CUSTOMIZABLE_SLOTS[0].id);
@@ -36,6 +67,10 @@ const CarSlotsPanel = ({ api, isLoaded }) => {
   const [storedParts, setStoredParts] = useState([]);
   const [uploadSlotId, setUploadSlotId] = useState('front_bumper');
   const [autoFit, setAutoFit] = useState(true);
+  const [autoFrame, setAutoFrame] = useState(true);
+  const [editingUploadId, setEditingUploadId] = useState(null);
+  const [comparingStock, setComparingStock] = useState(false);
+  const compareSnapshotRef = useRef(null);
   const [dragOver, setDragOver] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
@@ -48,6 +83,23 @@ const CarSlotsPanel = ({ api, isLoaded }) => {
     listStoredParts().then(setStoredParts);
   }, [api, isLoaded]);
 
+  useEffect(() => {
+    if (!restoredBuild?.slots) return;
+    setVersions(restoredBuild.slots);
+  }, [restoredBuild]);
+
+  // Respond to clicking a car part directly in the 3D viewport.
+  useEffect(() => {
+    if (!externalSlotPick?.slotId) return;
+    const grp = CUSTOMIZABLE_SLOTS.find((g) => g.slots.includes(externalSlotPick.slotId));
+    if (grp) {
+      setOpen(true);
+      setTab('slots');
+      setActiveGroupId(grp.id);
+      setStatusMsg(`Selected ${CAR_SLOTS[externalSlotPick.slotId]?.label || grp.label}`);
+    }
+  }, [externalSlotPick]);
+
   if (!isLoaded) return null;
 
   const group = CUSTOMIZABLE_SLOTS.find((g) => g.id === activeGroupId) || CUSTOMIZABLE_SLOTS[0];
@@ -56,8 +108,16 @@ const CarSlotsPanel = ({ api, isLoaded }) => {
 
   const currentVersionId = versions[primarySlot.id] || primarySlot.defaultVersion;
 
+  const selectGroup = (g) => {
+    setActiveGroupId(g.id);
+    setErrorMsg('');
+    if (autoFrame) api.current?.focusSlot?.(g.slots[0]);
+  };
+
   const pickVersion = async (versionId) => {
     if (loading) return;
+    setComparingStock(false);
+    compareSnapshotRef.current = null;
     setErrorMsg('');
     setStatusMsg('');
     const targetSlots = group.slots;
@@ -80,6 +140,55 @@ const CarSlotsPanel = ({ api, isLoaded }) => {
       if (updated) setVersions(updated);
     } catch {
       setErrorMsg('Failed to load part file.');
+    } finally {
+      setLoading(null);
+    }
+  };
+
+  const applyPreset = async (preset) => {
+    if (loading) return;
+    setComparingStock(false);
+    compareSnapshotRef.current = null;
+    setErrorMsg('');
+    setLoading({ label: `preset:${preset.id}`, loaded: 40, total: 100 });
+    try {
+      const target = {
+        paintHex: preset.paintHex ?? api.current?.getCarColor?.(),
+        finish: preset.finish,
+        plateText: api.current?.getPlateText?.() || 'GT4 RS',
+        slots: preset.slots,
+      };
+      await api.current?.applyBuildState?.(target, { persist: true });
+      const updated = api.current?.getSlotVersions?.();
+      if (updated) setVersions(updated);
+      onBuildApply?.(api.current?.getBuildState?.());
+      setStatusMsg(`Applied ${preset.label} preset`);
+    } catch {
+      setErrorMsg('Failed to apply build preset.');
+    } finally {
+      setLoading(null);
+    }
+  };
+
+  const toggleBeforeAfter = async () => {
+    if (loading) return;
+    setErrorMsg('');
+    setLoading({ label: 'compare', loaded: 50, total: 100 });
+    try {
+      if (!comparingStock) {
+        const cur = api.current?.getBuildState?.();
+        compareSnapshotRef.current = cur;
+        await api.current?.applyBuildState?.({ slots: {} }, { persist: false });
+        setComparingStock(true);
+        setStatusMsg('Showing Factory Stock (Before)');
+      } else {
+        const prev = compareSnapshotRef.current;
+        if (prev) await api.current?.applyBuildState?.(prev, { persist: true });
+        setComparingStock(false);
+        setStatusMsg('Restored Custom Build (After)');
+      }
+      const updated = api.current?.getSlotVersions?.();
+      if (updated) setVersions(updated);
     } finally {
       setLoading(null);
     }
@@ -115,7 +224,12 @@ const CarSlotsPanel = ({ api, isLoaded }) => {
     setLoading({ label: `upload:${file.name}`, loaded: file.size * 0.5, total: file.size });
     try {
       const buffer = await file.arrayBuffer();
-      const parsed = await parseUploadedPart(buffer, { slotId: uploadSlotId, autoFit, fileName: file.name });
+      const parsed = await parseUploadedPart(buffer, {
+        slotId: uploadSlotId,
+        autoFit,
+        fitment: DEFAULT_FITMENT,
+        fileName: file.name,
+      });
       const record = {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         name: file.name.replace(/\.(glb|gltf)$/i, ''),
@@ -124,17 +238,23 @@ const CarSlotsPanel = ({ api, isLoaded }) => {
         bytes: buffer.byteLength,
         size: parsed.size,
         meshCount: parsed.meshCount,
+        meshItems: parsed.meshItems,
         autoFit,
+        fitment: { ...DEFAULT_FITMENT },
+        lampMap: {},
         createdAt: Date.now(),
         buffer,
       };
       await saveStoredPart(record);
       setStoredParts((prev) => [record, ...prev]);
+      setEditingUploadId(record.id);
       await api.current?.refreshStorageRack?.();
       await api.current?.previewStoragePart?.({
         slotId: record.slotId,
         buffer: record.buffer,
         autoFit: record.autoFit,
+        fitment: record.fitment,
+        lampMap: record.lampMap,
         fileName: record.fileName,
         focus: true,
       });
@@ -147,17 +267,38 @@ const CarSlotsPanel = ({ api, isLoaded }) => {
     }
   };
 
-  const handleMountCustom = async (item) => {
+  const updateUploadedRecord = async (item, patch) => {
+    const next = { ...item, ...patch };
+    setStoredParts((prev) => prev.map((p) => (p.id === item.id ? next : p)));
+    await saveStoredPart(next);
+    await api.current?.refreshStorageRack?.();
+    if (versions[next.slotId] === `custom:${next.id}`) {
+      await api.current?.mountUploadedPart?.(next);
+    } else {
+      await api.current?.previewStoragePart?.({
+        slotId: next.slotId,
+        buffer: next.buffer,
+        autoFit: next.autoFit,
+        fitment: next.fitment,
+        lampMap: next.lampMap,
+        fileName: next.fileName,
+        focus: false,
+      });
+    }
+  };
+
+  const handleMountCustom = async (item, targetSlotOverride = null) => {
     if (loading) return;
     setErrorMsg('');
     setStatusMsg('');
     setLoading({ label: `mount:${item.id}`, loaded: item.bytes, total: item.bytes });
     try {
-      const ok = await api.current?.mountUploadedPart?.(item);
+      const mountObj = targetSlotOverride ? { ...item, slotId: targetSlotOverride } : item;
+      const ok = await api.current?.mountUploadedPart?.(mountObj);
       if (ok) {
         const updated = api.current?.getSlotVersions?.();
         if (updated) setVersions(updated);
-        setStatusMsg(`Mounted "${item.name}" to ${CAR_SLOTS[item.slotId]?.label || item.slotId}`);
+        setStatusMsg(`Mounted "${item.name}" to ${CAR_SLOTS[mountObj.slotId]?.label || mountObj.slotId}`);
       } else {
         setErrorMsg('Unable to mount uploaded part onto slot.');
       }
@@ -176,6 +317,8 @@ const CarSlotsPanel = ({ api, isLoaded }) => {
       slotId: item.slotId,
       buffer: item.buffer,
       autoFit: item.autoFit,
+      fitment: item.fitment,
+      lampMap: item.lampMap,
       fileName: item.fileName,
       focus: true,
     });
@@ -230,6 +373,7 @@ const CarSlotsPanel = ({ api, isLoaded }) => {
   const handleDeleteCustom = async (id) => {
     await deleteStoredPart(id);
     setStoredParts((prev) => prev.filter((p) => p.id !== id));
+    if (editingUploadId === id) setEditingUploadId(null);
     await api.current?.refreshStorageRack?.();
     setStatusMsg('Removed part from garage storage.');
   };
@@ -286,6 +430,53 @@ const CarSlotsPanel = ({ api, isLoaded }) => {
 
           {tab === 'slots' && (
             <>
+              {/* Presets + Before/After Compare */}
+              <div className="flex flex-col gap-1.5 pb-1.5 border-b border-white/10">
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-[9px] text-white/40 uppercase">Presets</span>
+                  <button
+                    type="button"
+                    disabled={!!loading}
+                    onClick={toggleBeforeAfter}
+                    className={`px-2 py-0.5 rounded font-mono text-[9px] border transition
+                      ${comparingStock
+                        ? 'bg-amber-400/20 border-amber-300/60 text-amber-200'
+                        : 'border-white/15 text-white/70 hover:text-white'}`}
+                  >
+                    {comparingStock ? 'Show Custom' : 'Before / After'}
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-1">
+                  {BUILD_PRESETS.map((pr) => (
+                    <button
+                      key={pr.id}
+                      type="button"
+                      disabled={!!loading}
+                      onClick={() => applyPreset(pr)}
+                      className="px-2 py-1 rounded-lg border border-white/10 bg-white/[0.04] text-[10px] text-white/80 hover:bg-white/15 hover:text-white truncate transition"
+                    >
+                      {pr.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between px-0.5">
+                <span className="font-mono text-[9px] text-white/40 uppercase">Car Slots</span>
+                <label className="flex items-center gap-1 font-mono text-[9px] text-white/55 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={autoFrame}
+                    onChange={(e) => {
+                      setAutoFrame(e.target.checked);
+                      api.current?.setAutoFrame?.(e.target.checked);
+                    }}
+                    className="accent-cyan-400"
+                  />
+                  Auto-frame
+                </label>
+              </div>
+
               <div className="grid grid-cols-2 gap-1">
                 {CUSTOMIZABLE_SLOTS.map((g) => {
                   const s = CAR_SLOTS[g.slots[0]];
@@ -296,10 +487,7 @@ const CarSlotsPanel = ({ api, isLoaded }) => {
                     <button
                       key={g.id}
                       type="button"
-                      onClick={() => {
-                        setActiveGroupId(g.id);
-                        setErrorMsg('');
-                      }}
+                      onClick={() => selectGroup(g)}
                       className={`px-2 py-1.5 rounded-lg text-[11px] font-medium text-left truncate border transition
                         ${selected
                           ? 'bg-white text-black border-white font-semibold'
@@ -477,14 +665,20 @@ const CarSlotsPanel = ({ api, isLoaded }) => {
                 </button>
               </div>
 
-              {/* Uploaded custom parts */}
+              {/* Uploaded custom parts + Fitment & Lamp Mapping */}
               {storedParts.length > 0 && (
-                <div className="flex flex-col gap-1 max-h-40 overflow-y-auto pr-0.5">
+                <div className="flex flex-col gap-1 max-h-56 overflow-y-auto pr-0.5">
                   <span className="font-mono text-[9px] text-white/40 uppercase tracking-wider px-0.5">
                     Uploaded Storage ({storedParts.length})
                   </span>
                   {storedParts.map((item) => {
                     const mounted = versions[item.slotId] === `custom:${item.id}`;
+                    const editing = editingUploadId === item.id;
+                    const fit = item.fitment || DEFAULT_FITMENT;
+                    const opp = oppositeSlot(item.slotId);
+                    const isLightSlot = item.slotId.startsWith('headlamp_') || item.slotId.startsWith('taillamp_');
+                    const lampChoices = item.slotId.startsWith('taillamp_') ? LAMP_CHANNELS.taillamp : LAMP_CHANNELS.headlamp;
+
                     return (
                       <div
                         key={item.id}
@@ -514,6 +708,13 @@ const CarSlotsPanel = ({ api, isLoaded }) => {
                             </button>
                             <button
                               type="button"
+                              onClick={() => setEditingUploadId(editing ? null : item.id)}
+                              className={`px-1.5 py-0.5 rounded border ${editing ? 'border-cyan-400 text-cyan-200' : 'border-white/15 text-white/70'}`}
+                            >
+                              Fit
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => {
                                 const b = api.current?.exportStoredPart?.(item);
                                 if (b) setStatusMsg(`Exported "${item.name}.glb"`);
@@ -532,6 +733,112 @@ const CarSlotsPanel = ({ api, isLoaded }) => {
                             </button>
                           </div>
                         </div>
+
+                        {editing && (
+                          <div className="pt-1.5 border-t border-white/10 flex flex-col gap-1.5 font-mono text-[9px] text-white/60">
+                            {[
+                              { label: 'Offset X', idx: 0, min: -0.5, max: 0.5, step: 0.02 },
+                              { label: 'Offset Y', idx: 1, min: -0.5, max: 0.5, step: 0.02 },
+                              { label: 'Offset Z', idx: 2, min: -0.5, max: 0.5, step: 0.02 },
+                            ].map(({ label, idx, min, max, step }) => (
+                              <label key={label} className="flex items-center justify-between gap-2">
+                                <span className="w-14">{label}</span>
+                                <input
+                                  type="range"
+                                  min={min}
+                                  max={max}
+                                  step={step}
+                                  value={fit.offset[idx]}
+                                  onChange={(e) => {
+                                    const nextOff = [...fit.offset];
+                                    nextOff[idx] = parseFloat(e.target.value);
+                                    updateUploadedRecord(item, { fitment: { ...fit, offset: nextOff } });
+                                  }}
+                                  className="flex-1 accent-cyan-400"
+                                />
+                                <span className="w-9 text-right">{fit.offset[idx].toFixed(2)}</span>
+                              </label>
+                            ))}
+
+                            <label className="flex items-center justify-between gap-2">
+                              <span className="w-14">Yaw °</span>
+                              <input
+                                type="range"
+                                min={-180}
+                                max={180}
+                                step={5}
+                                value={fit.rotation[1]}
+                                onChange={(e) => {
+                                  const nextRot = [...fit.rotation];
+                                  nextRot[1] = parseFloat(e.target.value);
+                                  updateUploadedRecord(item, { fitment: { ...fit, rotation: nextRot } });
+                                }}
+                                className="flex-1 accent-cyan-400"
+                              />
+                              <span className="w-9 text-right">{fit.rotation[1]}°</span>
+                            </label>
+
+                            <label className="flex items-center justify-between gap-2">
+                              <span className="w-14">Scale</span>
+                              <input
+                                type="range"
+                                min={0.5}
+                                max={1.8}
+                                step={0.05}
+                                value={fit.scale}
+                                onChange={(e) => updateUploadedRecord(item, { fitment: { ...fit, scale: parseFloat(e.target.value) } })}
+                                className="flex-1 accent-cyan-400"
+                              />
+                              <span className="w-9 text-right">{fit.scale.toFixed(2)}×</span>
+                            </label>
+
+                            <div className="flex gap-1">
+                              <button
+                                type="button"
+                                onClick={() => updateUploadedRecord(item, { fitment: { ...fit, mirrorX: !fit.mirrorX } })}
+                                className={`flex-1 py-1 rounded border ${fit.mirrorX ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200' : 'border-white/15'}`}
+                              >
+                                Mirror X
+                              </button>
+                              {opp && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleMountCustom(item, opp)}
+                                  className="flex-1 py-1 rounded border border-white/15 hover:bg-white/10 text-white"
+                                >
+                                  Also → {opp.split('_').pop()}
+                                </button>
+                              )}
+                            </div>
+
+                            {isLightSlot && item.meshItems?.length > 0 && (
+                              <div className="pt-1 border-t border-white/10 flex flex-col gap-1">
+                                <span className="text-white/45 uppercase">Lamp Wiring Map</span>
+                                {item.meshItems.slice(0, 6).map((mi, idx) => (
+                                  <div key={`${mi.meshName}-${idx}`} className="flex items-center justify-between gap-1">
+                                    <span className="truncate flex-1 text-white/75" title={mi.meshName}>
+                                      {mi.meshName}
+                                    </span>
+                                    <select
+                                      value={item.lampMap?.[mi.meshName] || 'none'}
+                                      onChange={(e) => {
+                                        const nextMap = { ...(item.lampMap || {}), [mi.meshName]: e.target.value };
+                                        updateUploadedRecord(item, { lampMap: nextMap });
+                                      }}
+                                      className="bg-black/80 border border-white/15 rounded px-1 py-0.5 text-[10px] text-white"
+                                    >
+                                      {lampChoices.map((lc) => (
+                                        <option key={lc.id} value={lc.id}>
+                                          {lc.label}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
                     );
                   })}

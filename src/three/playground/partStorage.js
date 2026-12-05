@@ -7,14 +7,21 @@ import { CAR_SLOTS } from './carSlots';
    Persistent garage parts storage (IndexedDB + runtime parser).
 
    Stores user-uploaded .glb / .gltf part files so they stay
-   available in the garage storage bay across reloads, and normalizes
-   arbitrary uploaded geometry to match the target slot's bounding
-   dimensions when autoFit is enabled.
+   available in the garage storage bay across reloads, applies
+   user fitment transforms (offset, rotation, scale, mirrorX),
+   and injects optional custom lamp_wiring metadata.
    ───────────────────────────────────────────────────────────── */
 
 const DB_NAME = 'garage-part-storage';
 const STORE_NAME = 'parts';
 const DB_VERSION = 1;
+
+export const DEFAULT_FITMENT = {
+  offset: [0, 0, 0],
+  rotation: [0, 0, 0], // degrees [rx, ry, rz]
+  scale: 1,
+  mirrorX: false,
+};
 
 function openDb() {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
@@ -75,55 +82,103 @@ export async function deleteStoredPart(id) {
  * Parses an ArrayBuffer GLB/GLTF into a Three.js Object3D ready to
  * preview in the storage bay or mount onto a car slot.
  */
-export async function parseUploadedPart(buffer, { slotId, autoFit = true, fileName = 'part.glb' } = {}) {
+export async function parseUploadedPart(
+  buffer,
+  { slotId, autoFit = true, fitment = DEFAULT_FITMENT, lampMap = null, fileName = 'part.glb' } = {}
+) {
   await MeshoptDecoder.ready;
   const loader = new GLTFLoader();
   loader.setMeshoptDecoder(MeshoptDecoder);
   const gltf = await loader.parseAsync(buffer.slice(0), '');
 
-  const root = new THREE.Group();
-  root.name = slotId || fileName.replace(/\.(glb|gltf)$/i, '');
+  const rawGroup = new THREE.Group();
+  rawGroup.name = `${slotId || 'part'}_raw`;
   while (gltf.scene.children.length > 0) {
-    root.add(gltf.scene.children[0]);
+    rawGroup.add(gltf.scene.children[0]);
   }
 
   let meshCount = 0;
-  root.traverse((o) => {
-    if (o.isMesh) meshCount += 1;
+  const meshItems = [];
+  rawGroup.traverse((o) => {
+    if (!o.isMesh) return;
+    meshCount += 1;
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    const matName = mats.find((m) => m?.name)?.name || '';
+    meshItems.push({ meshName: o.name || `Mesh_${meshCount}`, matName });
   });
   if (meshCount === 0) {
     throw new Error('The uploaded 3D file contains no meshes.');
   }
 
-  root.updateMatrixWorld(true);
-  const box = new THREE.Box3().setFromObject(root);
+  rawGroup.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(rawGroup);
   const sizeVec = box.getSize(new THREE.Vector3());
   const center = box.getCenter(new THREE.Vector3());
 
+  const f = {
+    offset: fitment?.offset || [0, 0, 0],
+    rotation: fitment?.rotation || [0, 0, 0],
+    scale: fitment?.scale ?? 1,
+    mirrorX: !!fitment?.mirrorX,
+  };
+
   const slot = CAR_SLOTS[slotId];
+  let baseScale = 1;
   if (autoFit && slot?.size) {
     const targetMax = Math.max(slot.size[0], slot.size[1], slot.size[2], 0.05);
     const rawMax = Math.max(sizeVec.x, sizeVec.y, sizeVec.z, 1e-4);
-    const scale = targetMax / rawMax;
-    const holder = new THREE.Group();
-    holder.name = root.name;
-    root.scale.setScalar(scale);
-    root.position.set(-center.x * scale, -center.y * scale, -center.z * scale);
-    holder.add(root);
-    return {
-      node: holder,
-      size: [
-        +(sizeVec.x * scale).toFixed(3),
-        +(sizeVec.y * scale).toFixed(3),
-        +(sizeVec.z * scale).toFixed(3),
-      ],
-      meshCount,
-    };
+    baseScale = targetMax / rawMax;
+  }
+
+  const finalScale = baseScale * f.scale;
+  const holder = new THREE.Group();
+  holder.name = slotId || fileName.replace(/\.(glb|gltf)$/i, '');
+
+  if (autoFit) {
+    rawGroup.position.set(-center.x * baseScale, -center.y * baseScale, -center.z * baseScale);
+    rawGroup.scale.setScalar(baseScale);
+  }
+
+  const innerPivot = new THREE.Group();
+  innerPivot.add(rawGroup);
+  innerPivot.scale.set(f.mirrorX ? -f.scale : f.scale, f.scale, f.scale);
+  innerPivot.rotation.set(
+    THREE.MathUtils.degToRad(f.rotation[0] || 0),
+    THREE.MathUtils.degToRad(f.rotation[1] || 0),
+    THREE.MathUtils.degToRad(f.rotation[2] || 0)
+  );
+  innerPivot.position.set(f.offset[0] || 0, f.offset[1] || 0, f.offset[2] || 0);
+  if (f.mirrorX) {
+    innerPivot.traverse((o) => {
+      if (!o.isMesh) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      mats.forEach((m) => { if (m) m.side = THREE.DoubleSide; });
+    });
+  }
+  holder.add(innerPivot);
+
+  // If user configured an interactive mesh-to-lamp map, attach lamp_wiring onto holder.
+  if (lampMap && (slotId?.startsWith('headlamp_') || slotId?.startsWith('taillamp_'))) {
+    const unit = slotId.startsWith('taillamp_') ? 'taillamp' : 'headlamp';
+    const side = slotId.endsWith('_L') ? 'left' : 'right';
+    const lamps = {};
+    for (const [meshName, role] of Object.entries(lampMap)) {
+      if (!role || role === 'none') continue;
+      lamps[role] = { mesh: meshName };
+    }
+    if (Object.keys(lamps).length > 0) {
+      holder.userData.lamp_wiring = JSON.stringify({ unit, side, lamps });
+    }
   }
 
   return {
-    node: root,
-    size: [+sizeVec.x.toFixed(3), +sizeVec.y.toFixed(3), +sizeVec.z.toFixed(3)],
+    node: holder,
+    size: [
+      +(sizeVec.x * finalScale).toFixed(3),
+      +(sizeVec.y * finalScale).toFixed(3),
+      +(sizeVec.z * finalScale).toFixed(3),
+    ],
     meshCount,
+    meshItems,
   };
 }

@@ -16,7 +16,7 @@ import { createAudioContext, createEngineSound } from './engineSound';
 import { createExhaustFx } from './exhaustFx';
 import { createCollisionFx } from './collisionFx';
 import { createCarElectrics, createElectricLights } from './carElectrics';
-import { loadSlotVersion } from './carSlots';
+import { CAR_SLOTS, computeBuildStats, loadSlotVersion, readSavedBuild, writeSavedBuild } from './carSlots';
 import { exportObjectToGlbBuffer, triggerBlobDownload } from './exportPart';
 import { listStoredParts, parseUploadedPart } from './partStorage';
 import { disposeObject } from './disposeObject';
@@ -52,10 +52,25 @@ const readSoundPref = () => {
 const soundSupported = () =>
   typeof window !== 'undefined' && !!(window.AudioContext || window.webkitAudioContext);
 
+const PAINT_FINISHES = {
+  gloss: { metalness: 0.14, roughness: 0.16, clearcoat: 1.0, clearcoatRoughness: 0.06 },
+  metallic: { metalness: 0.62, roughness: 0.22, clearcoat: 0.9, clearcoatRoughness: 0.12 },
+  satin: { metalness: 0.34, roughness: 0.44, clearcoat: 0.12, clearcoatRoughness: 0.42 },
+};
+
 const idleApi = () => ({
   setCarColor: () => { },
+  getCarColor: () => null,
+  setCarFinish: () => { },
+  getCarFinish: () => 'gloss',
+  setPlateText: () => { },
+  getPlateText: () => 'GT4 RS',
   setCameraView: () => { },
   focusFeature: () => { },
+  focusSlot: () => { },
+  setAutoFrame: () => { },
+  getBuildState: () => ({ paintHex: null, finish: 'gloss', plateText: 'GT4 RS', slots: {} }),
+  applyBuildState: async () => false,
   toggleTurntable: () => { },
   setLightingMode: () => { },
   takeScreenshot: () => { },
@@ -70,8 +85,11 @@ const idleApi = () => ({
   cycleLights: () => { },
   setLights: () => { },
   toggleDoor: () => { },
+  togglePanel: () => false,
   toggleBayDoor: () => true,
   subscribeBayDoor: () => () => { },
+  subscribeBuildStats: () => () => { },
+  getBuildStats: () => computeBuildStats({}),
   resetCar: () => { },
   getCarParts: () => [],
   swapCarPart: () => false,
@@ -219,12 +237,108 @@ export default function useGarageScene(options = {}) {
     let autoHeadlightsDone = false;
     const reveal = { t: 0, done: false };
     const paint = { from: new THREE.Color(), to: new THREE.Color(), now: new THREE.Color(), t: 1 };
+    let paintFinish = 'gloss';
+    let plateText = 'GT4 RS';
+    let customPaintHex = null;
+    let customPlateTex = null;
+    let autoFrame = true;
     let exhaust = null;
+
+    function persistCurrentBuild() {
+      if (!car) return;
+      writeSavedBuild({
+        paintHex: customPaintHex,
+        finish: paintFinish,
+        plateText,
+        slots: car.getSlotVersions(),
+      });
+    }
+
+    function applyPaintFinish(mode = paintFinish) {
+      const cfg = PAINT_FINISHES[mode] || PAINT_FINISHES.gloss;
+      if (!car) return;
+      car.paintMaterials.forEach((m) => {
+        if (!m.isMeshStandardMaterial) return;
+        m.metalness = cfg.metalness;
+        m.roughness = cfg.roughness;
+        if ('clearcoat' in m) m.clearcoat = cfg.clearcoat;
+        if ('clearcoatRoughness' in m) m.clearcoatRoughness = cfg.clearcoatRoughness;
+        m.needsUpdate = true;
+      });
+    }
+
+    function applyPlateTexture(text) {
+      if (!car) return;
+      const clean = (text || 'GT4 RS').toUpperCase().replace(/[^A-Z0-9 -]/g, '').slice(0, 10) || 'GT4 RS';
+      plateText = clean;
+      const plateMats = [];
+      for (const slotName of ['plate_front', 'plate_rear']) {
+        const node = car.parts?.[slotName];
+        if (!node) continue;
+        node.traverse((o) => {
+          if (!o.isMesh) return;
+          const mats = Array.isArray(o.material) ? o.material : [o.material];
+          mats.forEach((m) => {
+            if (m && (m.name === 'plate' || m.name.startsWith('plate')) && !plateMats.includes(m)) {
+              plateMats.push(m);
+            }
+          });
+        });
+      }
+      if (!plateMats.length) return;
+
+      const refMap = plateMats[0].map;
+      const canvas = document.createElement('canvas');
+      canvas.width = 512;
+      canvas.height = 128;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#f4f6fb';
+      ctx.fillRect(0, 0, 512, 128);
+      // Euro left blue band + border
+      ctx.fillStyle = '#0f3b8c';
+      ctx.fillRect(0, 0, 54, 128);
+      ctx.fillStyle = '#facc15';
+      ctx.font = 'bold 20px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('D', 27, 94);
+      ctx.strokeStyle = '#111827';
+      ctx.lineWidth = 6;
+      ctx.strokeRect(4, 4, 504, 120);
+      ctx.fillStyle = '#111827';
+      ctx.font = 'bold 64px monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(clean, 282, 66);
+
+      const nextTex = new THREE.CanvasTexture(canvas);
+      nextTex.colorSpace = THREE.SRGBColorSpace;
+      nextTex.anisotropy = 4;
+      nextTex.flipY = refMap ? refMap.flipY : false;
+      nextTex.needsUpdate = true;
+      customPlateTex?.dispose();
+      customPlateTex = nextTex;
+      plateMats.forEach((m) => {
+        m.map = nextTex;
+        m.needsUpdate = true;
+      });
+    }
     let collisionFx = null;
     let electrics = null;
     let electricsState = null;
     const electricsListeners = new Set();
+    const buildStatsListeners = new Set();
+    let currentBuildStats = computeBuildStats({});
     const speedRatioNow = () => (controller ? controller.speed / controller.config.maxSpeed : 0);
+
+    function syncBuildStats() {
+      if (!car) return;
+      currentBuildStats = computeBuildStats(car.getSlotVersions());
+      controller?.setAeroModifiers({
+        dragDelta: currentBuildStats.dragDelta,
+        gripDelta: currentBuildStats.gripDelta,
+      });
+      buildStatsListeners.forEach((fn) => fn(currentBuildStats));
+    }
 
     // Every electrics control is a user gesture: a chance to unlock audio
     // so the relay ticks and door thunks are heard even in the showroom.
@@ -242,6 +356,8 @@ export default function useGarageScene(options = {}) {
         lights: () => api.cycleLights(),
         doorLeft: () => api.toggleDoor('left'),
         doorRight: () => api.toggleDoor('right'),
+        bonnet: () => api.togglePanel('bonnet'),
+        rearHatch: () => api.togglePanel('rearHatch'),
         bayDoor: () => api.toggleBayDoor(),
         resetCar: () => api.resetCar(),
       })[name]?.();
@@ -252,15 +368,76 @@ export default function useGarageScene(options = {}) {
 
     // ── API for the UI ────────────────────────────────────────
     Object.assign(apiRef.current, {
-      setCarColor(hex) {
+      setCarColor(hex, { persist = true } = {}) {
         if (!car || car.paintMaterials.length === 0) return;
+        customPaintHex = hex;
         paint.from.copy(car.paintMaterials[0].color);
         paint.to.setHex(hex);
         paint.t = reducedMotion ? 1 : 0;
         if (reducedMotion) car.paintMaterials.forEach((m) => m.color.copy(paint.to));
+        if (persist) persistCurrentBuild();
       },
       getCarColor() {
         return car?.paintMaterials[0]?.color.getHex() ?? null;
+      },
+      setCarFinish(mode, { persist = true } = {}) {
+        if (!PAINT_FINISHES[mode]) return;
+        paintFinish = mode;
+        applyPaintFinish(mode);
+        if (persist) persistCurrentBuild();
+      },
+      getCarFinish: () => paintFinish,
+      setPlateText(text, { persist = true } = {}) {
+        applyPlateTexture(text);
+        if (persist) persistCurrentBuild();
+      },
+      getPlateText: () => plateText,
+      setAutoFrame(enabled) {
+        autoFrame = !!enabled;
+      },
+      getBuildState: () => ({
+        paintHex: customPaintHex,
+        finish: paintFinish,
+        plateText,
+        slots: car ? car.getSlotVersions() : {},
+      }),
+      focusSlot(slotId) {
+        const slot = CAR_SLOTS[slotId];
+        if (!car || !slot?.mount) return;
+        const ms = car.modelScale || car.size.length / 4.45;
+        let mx = slot.mount[0];
+        let my = slot.mount[1];
+        let mz = slot.mount[2];
+        if (slot.parent && CAR_SLOTS[slot.parent]?.mount) {
+          const pm = CAR_SLOTS[slot.parent].mount;
+          mx += pm[0];
+          my += pm[1];
+          mz += pm[2];
+        }
+        // glTF (X right, Y up, Z rear) → showroom (+Z front, +X right)
+        const lx = -mx * ms;
+        const ly = garage.bounds.floorY + my * ms + 0.12;
+        const lz = -mz * ms;
+
+        let dx = 0;
+        let dy = 0.85;
+        let dz = 2.8;
+        if (slotId.startsWith('wheel_') || slotId.startsWith('caliper_') || slotId.startsWith('door_') || slotId.startsWith('mirror_') || slotId.startsWith('side_intake_')) {
+          dx = (lx >= 0 ? 1 : -1) * 3.1;
+          dy = 0.65;
+          dz = lz >= 0 ? 1.1 : -1.1;
+        } else if (mz > 0.5) {
+          // Rear part (showroom -Z)
+          dx = 1.4;
+          dy = 1.15;
+          dz = -3.1;
+        } else {
+          // Front part (showroom +Z)
+          dx = -1.35;
+          dy = 1.0;
+          dz = 3.1;
+        }
+        cameraRig.focus([lx + dx, Math.max(garage.bounds.floorY + 0.35, ly + dy), lz + dz], [lx, ly, lz], car);
       },
       setCameraView(name) {
         if (name === 'drive') {
@@ -347,6 +524,18 @@ export default function useGarageScene(options = {}) {
         withElectrics((e) => (ok = e.toggleDoor(side, speedRatioNow())));
         return ok;
       },
+      /** @returns false if bonnet/rearHatch can't open right now (moving). */
+      togglePanel(id) {
+        let ok = false;
+        withElectrics((e) => (ok = e.togglePanel(id, speedRatioNow())));
+        return ok;
+      },
+      subscribeBuildStats(fn) {
+        buildStatsListeners.add(fn);
+        fn(currentBuildStats);
+        return () => buildStatsListeners.delete(fn);
+      },
+      getBuildStats: () => currentBuildStats,
       /** fn(state) on every change: indicator, hazard, lights, doors, brake, reverse, blinkOn. */
       subscribeElectrics(fn) {
         electricsListeners.add(fn);
@@ -365,22 +554,26 @@ export default function useGarageScene(options = {}) {
       getCarParts: () => (car ? Object.keys(car.parts) : []),
       swapCarPart: (name, replacement) => (car ? car.swapPart(name, replacement) : false),
       getSlotVersions: () => (car ? car.getSlotVersions() : {}),
-      async setSlotVersion(slotId, versionId, onProgress) {
+      async setSlotVersion(slotId, versionId, onProgress, { persist = true } = {}) {
         if (!car) return false;
         const ok = await car.selectSlotVersion(slotId, versionId, { onProgress });
         if (ok && !signal.aborted) {
           if (slotId.startsWith('headlamp_') || slotId.startsWith('taillamp_')) {
             electrics?.rewire?.();
           }
+          if (slotId.startsWith('plate_')) applyPlateTexture(plateText);
+          applyPaintFinish(paintFinish);
+          syncBuildStats();
+          if (persist) persistCurrentBuild();
           if (reveal.done) lighting.setEnvTargets(car.cleanMaterials);
           renderer.shadowMap.needsUpdate = true;
         }
         return ok;
       },
-      async previewStoragePart({ slotId, versionId, buffer, autoFit = true, fileName, focus = true }, onProgress) {
+      async previewStoragePart({ slotId, versionId, buffer, autoFit = true, fitment, lampMap, fileName, focus = true }, onProgress) {
         let previewNode = null;
         if (buffer) {
-          const parsed = await parseUploadedPart(buffer, { slotId, autoFit, fileName });
+          const parsed = await parseUploadedPart(buffer, { slotId, autoFit, fitment, lampMap, fileName });
           previewNode = parsed.node;
         } else if (slotId && versionId) {
           const res = await loadSlotVersion(slotId, versionId, { onProgress, signal });
@@ -415,9 +608,9 @@ export default function useGarageScene(options = {}) {
         const fileName = item.fileName || `${item.slotId || 'part'}-${item.name || 'custom'}.glb`;
         return triggerBlobDownload(item.buffer, fileName.endsWith('.glb') ? fileName : `${fileName}.glb`);
       },
-      async mountUploadedPart({ id, slotId, buffer, autoFit = true, fileName }) {
+      async mountUploadedPart({ id, slotId, buffer, autoFit = true, fitment, lampMap, fileName }, { persist = true } = {}) {
         if (!car || !buffer || !slotId) return false;
-        const parsed = await parseUploadedPart(buffer, { slotId, autoFit, fileName });
+        const parsed = await parseUploadedPart(buffer, { slotId, autoFit, fitment, lampMap, fileName });
         if (signal.aborted) return false;
         const ok = car.swapPart(slotId, parsed.node);
         if (ok) {
@@ -425,10 +618,48 @@ export default function useGarageScene(options = {}) {
           if (slotId.startsWith('headlamp_') || slotId.startsWith('taillamp_')) {
             electrics?.rewire?.();
           }
+          if (slotId.startsWith('plate_')) applyPlateTexture(plateText);
+          applyPaintFinish(paintFinish);
+          syncBuildStats();
+          if (persist) persistCurrentBuild();
           if (reveal.done) lighting.setEnvTargets(car.cleanMaterials);
           renderer.shadowMap.needsUpdate = true;
         }
         return ok;
+      },
+      async applyBuildState(build, { persist = true } = {}) {
+        if (!car || !build) return false;
+        if (build.paintHex !== undefined && build.paintHex !== null) {
+          apiRef.current.setCarColor(build.paintHex, { persist: false });
+        }
+        if (build.finish) {
+          apiRef.current.setCarFinish(build.finish, { persist: false });
+        }
+        if (build.plateText) {
+          apiRef.current.setPlateText(build.plateText, { persist: false });
+        }
+        const desiredSlots = build.slots || {};
+        const currentSlots = car.getSlotVersions();
+        const storedList = await listStoredParts();
+        const storedById = new Map(storedList.map((r) => [r.id, r]));
+
+        const tasks = [];
+        for (const slotId of Object.keys(currentSlots)) {
+          const targetVer = desiredSlots[slotId] || CAR_SLOTS[slotId]?.defaultVersion || 'stock';
+          if (currentSlots[slotId] === targetVer) continue;
+          if (targetVer.startsWith('custom:')) {
+            const cid = targetVer.slice('custom:'.length);
+            const item = storedById.get(cid);
+            if (item) {
+              tasks.push(apiRef.current.mountUploadedPart({ ...item, slotId }, { persist: false }));
+            }
+          } else {
+            tasks.push(apiRef.current.setSlotVersion(slotId, targetVer, undefined, { persist: false }));
+          }
+        }
+        await Promise.all(tasks);
+        if (persist) persistCurrentBuild();
+        return true;
       },
       clearStoragePreview() {
         garage.setStoragePreview(null, { owned: false });
@@ -487,6 +718,8 @@ export default function useGarageScene(options = {}) {
           const parsed = await parseUploadedPart(item.buffer, {
             slotId: item.slotId,
             autoFit: item.autoFit,
+            fitment: item.fitment,
+            lampMap: item.lampMap,
             fileName: item.fileName,
           });
           if (signal.aborted) return;
@@ -535,26 +768,41 @@ export default function useGarageScene(options = {}) {
         -((e.clientY - rect.top) / rect.height) * 2 + 1
       );
       raycaster.setFromCamera(pointerNdc, camera);
-      const hits = raycaster.intersectObjects(garage.storageRackGroup.children, true);
-      if (!hits.length) return;
-      let cur = hits[0].object;
-      while (cur && !cur.userData?.storageItem) cur = cur.parent;
-      const meta = cur?.userData?.storageItem;
-      if (!meta) return;
-      if (meta.kind === 'custom' && meta.item) {
-        apiRef.current.previewStoragePart({
-          slotId: meta.item.slotId,
-          buffer: meta.item.buffer,
-          autoFit: meta.item.autoFit,
-          fileName: meta.item.fileName,
-          focus: true,
-        });
-      } else if (meta.kind === 'slot') {
-        apiRef.current.previewStoragePart({
-          slotId: meta.slotId,
-          versionId: meta.versionId,
-          focus: true,
-        });
+      const rackHits = raycaster.intersectObjects(garage.storageRackGroup.children, true);
+      if (rackHits.length) {
+        let cur = rackHits[0].object;
+        while (cur && !cur.userData?.storageItem) cur = cur.parent;
+        const meta = cur?.userData?.storageItem;
+        if (!meta) return;
+        if (meta.kind === 'custom' && meta.item) {
+          apiRef.current.previewStoragePart({
+            slotId: meta.item.slotId,
+            buffer: meta.item.buffer,
+            autoFit: meta.item.autoFit,
+            fitment: meta.item.fitment,
+            lampMap: meta.item.lampMap,
+            fileName: meta.item.fileName,
+            focus: true,
+          });
+        } else if (meta.kind === 'slot') {
+          apiRef.current.previewStoragePart({
+            slotId: meta.slotId,
+            versionId: meta.versionId,
+            focus: true,
+          });
+        }
+        return;
+      }
+
+      // Click directly on a swappable car part in the viewport to select & inspect its slot.
+      const carHits = raycaster.intersectObjects(car.rig.children, true);
+      if (carHits.length) {
+        let cur = carHits[0].object;
+        while (cur && cur !== car.rig && !CAR_SLOTS[cur.name]) cur = cur.parent;
+        if (cur && CAR_SLOTS[cur.name]) {
+          emit('onSlotPick', cur.name);
+          if (autoFrame) apiRef.current.focusSlot(cur.name);
+        }
       }
     };
     canvas.addEventListener('pointerdown', onCanvasPointerDown);
@@ -616,6 +864,14 @@ export default function useGarageScene(options = {}) {
         renderer.shadowMap.needsUpdate = true;
         if (reducedMotion) reveal.t = 1;
         emit('onLoadState', { phase: 'ready', loaded: 1, total: 1 });
+
+        // Restore any previously saved build (paint, finish, plate, swapped slots)
+        const savedBuild = readSavedBuild();
+        if (savedBuild) {
+          apiRef.current.applyBuildState(savedBuild, { persist: false }).then(() => {
+            if (!signal.aborted) emit('onBuildRestored', apiRef.current.getBuildState());
+          });
+        }
       })
       .catch((err) => {
         if (signal.aborted) return;
@@ -803,6 +1059,7 @@ export default function useGarageScene(options = {}) {
       controls.dispose();
       telemetryListeners.clear();
       electricsListeners.clear();
+      buildStatsListeners.clear();
       bayDoorListeners.clear();
       apiRef.current = idleApi();
       audio?.dispose();
@@ -814,6 +1071,7 @@ export default function useGarageScene(options = {}) {
         car.dispose();
       }
       carLights.dispose();
+      customPlateTex?.dispose();
       garage.dispose();
       disposeObject(scene);
       envTarget.dispose();

@@ -182,6 +182,26 @@ const CarElectricsPanel = ({ isLoaded, api, raised = false }) => {
                   </Switch>
                 ) : null
               )}
+              {s.hasPanels?.bonnet && (
+                <Switch
+                  label={`Hood / bonnet ${s.panels?.bonnet ? 'open' : 'closed'}`}
+                  keyHint="B"
+                  pressed={!!s.panels?.bonnet}
+                  onClick={() => api.current.togglePanel?.('bonnet')}
+                >
+                  <span className="font-mono text-[9px] font-bold tracking-tight">HOOD</span>
+                </Switch>
+              )}
+              {s.hasPanels?.rearHatch && (
+                <Switch
+                  label={`Rear hatch ${s.panels?.rearHatch ? 'open' : 'closed'}`}
+                  keyHint="T"
+                  pressed={!!s.panels?.rearHatch}
+                  onClick={() => api.current.togglePanel?.('rearHatch')}
+                >
+                  <span className="font-mono text-[9px] font-bold tracking-tight">HATCH</span>
+                </Switch>
+              )}
             </div>
           </div>
         </motion.div>

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 
 const LIGHT_MODES = [
@@ -18,12 +18,31 @@ const PAINTS = [
   { id: 'black',   label: 'Jet Black',    hex: 0x111214 },
 ];
 
+const FINISHES = [
+  { id: 'gloss', label: 'Gloss' },
+  { id: 'metallic', label: 'Metallic' },
+  { id: 'satin', label: 'Satin' },
+];
+
 const toCss = (hex) => `#${hex.toString(16).padStart(6, '0')}`;
 
-const GarageToolbar = ({ api, isLoaded, turntableActive = false, className = '' }) => {
+const GarageToolbar = ({ api, isLoaded, buildState = null, turntableActive = false, className = '' }) => {
   const [activeLightMode, setActiveLightMode] = useState('neon');
   const [activePaint, setActivePaint] = useState('factory');
+  const [activeFinish, setActiveFinish] = useState('gloss');
+  const [plateInput, setPlateInput] = useState('GT4 RS');
   const [factoryHex, setFactoryHex] = useState(null);
+
+  useEffect(() => {
+    if (!buildState) return;
+    if (buildState.finish) setActiveFinish(buildState.finish);
+    if (buildState.plateText) setPlateInput(buildState.plateText);
+    if (buildState.paintHex === null) setActivePaint('factory');
+    else if (typeof buildState.paintHex === 'number') {
+      const match = PAINTS.find((p) => p.hex === buildState.paintHex);
+      if (match) setActivePaint(match.id);
+    }
+  }, [buildState]);
 
   if (!isLoaded) return null;
 
@@ -44,6 +63,17 @@ const GarageToolbar = ({ api, isLoaded, turntableActive = false, className = '' 
     const hex = paint.hex ?? original;
     if (hex !== null) api.current?.setCarColor?.(hex);
     setActivePaint(paint.id);
+  };
+
+  const handleFinish = (id) => {
+    setActiveFinish(id);
+    api.current?.setCarFinish?.(id);
+  };
+
+  const handlePlateChange = (e) => {
+    const val = e.target.value.toUpperCase().replace(/[^A-Z0-9 -]/g, '').slice(0, 10);
+    setPlateInput(val);
+    api.current?.setPlateText?.(val);
   };
 
   const handleScreenshot = () => {
@@ -130,6 +160,36 @@ const GarageToolbar = ({ api, isLoaded, turntableActive = false, className = '' 
               />
             );
           })}
+        </div>
+        <div className="grid grid-cols-3 gap-1 mt-2.5">
+          {FINISHES.map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              onClick={() => handleFinish(f.id)}
+              aria-pressed={activeFinish === f.id}
+              className={`py-1 rounded-lg font-mono text-[10px] transition border
+                ${activeFinish === f.id
+                  ? 'bg-white text-black border-white font-semibold'
+                  : 'bg-white/5 border-white/10 text-white/70 hover:text-white'}`}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+        <div className="mt-2.5 pt-2 border-t border-white/10 flex items-center gap-2">
+          <label htmlFor="custom-plate-input" className="text-white/40 text-[9px] font-mono uppercase">
+            Plate
+          </label>
+          <input
+            id="custom-plate-input"
+            type="text"
+            value={plateInput}
+            onChange={handlePlateChange}
+            maxLength={10}
+            placeholder="GT4 RS"
+            className="flex-1 min-w-0 bg-white/5 border border-white/15 rounded-lg px-2 py-1 font-mono text-[11px] text-white uppercase tracking-wider focus:outline-none focus:border-accent-secondary"
+          />
         </div>
       </div>
 

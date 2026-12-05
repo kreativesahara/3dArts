@@ -14,9 +14,9 @@ export const REVIEW_FEATURES = [
     subtitle: '992 Generation · Track-Bred DNA',
     body: 'The 911 GT4 distils decades of motorsport heritage into a perfectly balanced sports car. Every surface has aerodynamic purpose, every component calibrated for driver engagement above all else.',
     stats: [
-      { label: 'Power',     value: '414 hp' },
-      { label: '0–60 mph',  value: '3.7 s'  },
-      { label: 'Top Speed', value: '188 mph' },
+      { label: 'Power',     value: '493 hp' },
+      { label: '0–60 mph',  value: '3.2 s'  },
+      { label: 'Top Speed', value: '196 mph' },
     ],
     accent: '#00c8ff',
   },

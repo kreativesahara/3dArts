@@ -300,6 +300,10 @@ export default async function loadPorscheModel({ renderer, scene, camera, floorY
 
     const doorEntry = parts.doors.find((d) => d.hinge === current || `door_${d.side === 'left' ? 'L' : 'R'}` === name);
     if (doorEntry) doorEntry.hinge = replacement;
+    const panelEntry = parts.panels.find(
+      (p) => p.hinge === current || (p.id === 'bonnet' && name === 'bonnet') || (p.id === 'rearHatch' && name === 'rear_hatch')
+    );
+    if (panelEntry) panelEntry.hinge = replacement;
     const wheelEntry = wheels.find((w) => w.spin === current || `wheel_${w.tag}` === name);
     if (wheelEntry) wheelEntry.spin = replacement;
 
@@ -335,6 +339,7 @@ export default async function loadPorscheModel({ renderer, scene, camera, floorY
     body,
     wheels,
     wheelbase,
+    modelScale,
     parts: parts.parts,
     slots: CAR_SLOTS,
     getSlotVersions: () => ({ ...slotVersions }),
@@ -346,6 +351,7 @@ export default async function loadPorscheModel({ renderer, scene, camera, floorY
     exportCarBuildGlb,
     swapPart,
     doors: parts.doors,
+    panels: parts.panels,
     /** Clean lamp materials by role and side (see carParts.js). */
     lamps: parts.lights,
     lampAnchors: parts.anchors,

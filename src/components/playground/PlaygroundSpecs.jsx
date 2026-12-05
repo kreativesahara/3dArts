@@ -1,6 +1,22 @@
+import { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 
-const PlaygroundSpecs = ({ isLoaded }) => {
+const PlaygroundSpecs = ({ isLoaded, api }) => {
+  const [stats, setStats] = useState({
+    topSpeedMph: 196,
+    downforceKg: 195,
+    dragCd: 0.34,
+    weightLbs: 3199,
+    customizedCount: 0,
+  });
+
+  useEffect(() => {
+    if (!isLoaded || !api?.current?.subscribeBuildStats) return undefined;
+    return api.current.subscribeBuildStats(setStats);
+  }, [api, isLoaded]);
+
+  const aeroBarScale = Math.min(1.25, Math.max(0.35, stats.downforceKg / 195));
+
   return (
     <AnimatePresence>
       {isLoaded && (
@@ -19,23 +35,30 @@ const PlaygroundSpecs = ({ isLoaded }) => {
               <h4 className="font-mono text-sm tracking-widest uppercase text-text-primary">
                 Vehicle Specs
               </h4>
+              {stats.customizedCount > 0 && (
+                <span className="ml-auto font-mono text-[10px] px-1.5 py-0.5 rounded bg-accent-secondary/20 text-cyan-200 border border-cyan-400/30">
+                  CUSTOM ({stats.customizedCount})
+                </span>
+              )}
             </div>
 
             {/* Spec List */}
             <div className="flex flex-col gap-4">
-              <SpecRow label="Model" value="Porsche 911 GT4" />
-              <SpecRow label="Engine" value="4.0L Flat-6" />
-              <SpecRow label="Power" value="414 hp @ 7600 rpm" />
-              <SpecRow label="0-60 mph" value="3.7 seconds" />
-              <SpecRow label="Top Speed" value="188 mph" />
-              <SpecRow label="Weight" value="3,199 lbs" />
+              <SpecRow label="Model" value="Porsche 911 GT4 RS" />
+              <SpecRow label="Engine" value="4.0L Flat-6 · 7 PDK" />
+              <SpecRow label="Power" value="493 hp @ 8000 rpm" />
+              <SpecRow label="Top Speed" value={`${stats.topSpeedMph} mph`} />
+              <SpecRow label="Downforce" value={`${stats.downforceKg} kg · Cd ${stats.dragCd}`} />
+              <SpecRow label="Weight" value={`${stats.weightLbs.toLocaleString()} lbs`} />
             </div>
 
             {/* Simulated Data graph */}
             <div className="mt-8 pt-4 border-t border-border-color/30">
               <div className="flex justify-between items-end mb-2">
                 <span className="font-mono text-[10px] text-text-muted uppercase">Aerodynamics</span>
-                <span className="font-mono text-xs text-accent-primary">Optimum</span>
+                <span className="font-mono text-xs text-accent-primary">
+                  {stats.downforceKg >= 240 ? 'High Track' : stats.downforceKg < 100 ? 'Low Drag' : 'Balanced'}
+                </span>
               </div>
               <div className="flex items-end gap-1 h-10 w-full">
                 {[40, 65, 85, 100, 80, 50, 30, 45, 75, 90].map((height, i) => (
@@ -46,8 +69,8 @@ const PlaygroundSpecs = ({ isLoaded }) => {
                     <motion.div 
                       className="absolute bottom-0 w-full bg-gradient-to-t from-accent-primary to-accent-secondary"
                       initial={{ height: 0 }}
-                      animate={{ height: `${height}%` }}
-                      transition={{ duration: 1.5, delay: 0.8 + i * 0.05, ease: "easeOut" }}
+                      animate={{ height: `${Math.min(100, Math.round(height * aeroBarScale))}%` }}
+                      transition={{ duration: 0.6, ease: "easeOut" }}
                     />
                   </motion.div>
                 ))}

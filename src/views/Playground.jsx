@@ -22,12 +22,20 @@ const Playground = () => {
   const [cameraView, setCameraView] = useState('front');
   const [cameraMode, setCameraMode] = useState('intro');
   const [panelsOpen, setPanelsOpen] = useState(false); // phones: panels collapsed by default
+  const [pickedSlot, setPickedSlot] = useState(null);
+  const [restoredBuild, setRestoredBuild] = useState(null);
+
+  const handleSlotPick = useCallback((slotId) => {
+    setPickedSlot({ slotId, at: Date.now() });
+  }, []);
 
   const { canvasRef, api } = useGarageScene({
     reloadKey: attempt,
     onLoadState: setLoadState,
     onError: setError,
     onCameraModeChange: setCameraMode,
+    onSlotPick: handleSlotPick,
+    onBuildRestored: setRestoredBuild,
   });
 
   const retry = useCallback(() => {
@@ -93,7 +101,7 @@ const Playground = () => {
       <CarElectricsPanel isLoaded={isLoaded} api={api} raised={isDriving} />
 
       {/* Specs panel: visible only in non-drive camera views and when not reviewing a feature */}
-      {!isDriving && !activeFeature && <PlaygroundSpecs isLoaded={isLoaded} />}
+      {!isDriving && !activeFeature && <PlaygroundSpecs isLoaded={isLoaded} api={api} />}
 
       {/* Right side: camera view angles */}
       <div className="absolute top-24 right-6 z-50 pointer-events-auto">
@@ -114,7 +122,7 @@ const Playground = () => {
       {!isDriving && (
         <div
           id="garage-panels"
-          className={`absolute top-24 left-6 z-50 flex-col gap-4 pointer-events-auto max-h-[calc(100vh-7rem)] overflow-y-auto overscroll-contain
+          className={`absolute top-24 left-6 z-50 flex-col gap-3 pointer-events-auto max-h-[calc(100vh-7rem)] overflow-y-auto overscroll-contain pr-1
             ${panelsOpen ? 'flex' : 'hidden'} md:flex`}
         >
           <PlaygroundReviewController
@@ -126,10 +134,16 @@ const Playground = () => {
           <GarageToolbar
             isLoaded={isLoaded}
             api={api}
+            buildState={restoredBuild}
             turntableActive={cameraMode === 'turntable'}
-            className="mt-[50px]"
           />
-          <CarSlotsPanel isLoaded={isLoaded} api={api} />
+          <CarSlotsPanel
+            isLoaded={isLoaded}
+            api={api}
+            externalSlotPick={pickedSlot}
+            restoredBuild={restoredBuild}
+            onBuildApply={setRestoredBuild}
+          />
         </div>
       )}
 

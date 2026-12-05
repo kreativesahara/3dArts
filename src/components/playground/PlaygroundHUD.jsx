@@ -406,7 +406,7 @@ const PlaygroundHUD = ({ isLoaded, api }) => {
             <span>·</span>
             <span>SPACE rev</span>
             <span>·</span>
-            <span>Q E indicators · H hazards · L lights · Z C car doors · G bay door · R hangar</span>
+            <span>Q E indicators · H hazards · L lights · Z C doors · B hood · T hatch · G bay · R hangar</span>
             <span className="hidden md:inline">·</span>
             <span className="hidden md:inline">🖱 Drag to orbit</span>
           </div>

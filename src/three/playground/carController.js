@@ -24,6 +24,8 @@ export const ACTION_KEYS = {
   l: 'lights',
   z: 'doorLeft',
   c: 'doorRight',
+  b: 'bonnet',
+  t: 'rearHatch',
   g: 'bayDoor',
   r: 'resetCar',
 };
@@ -145,6 +147,8 @@ export function createCarController(car, { bounds, obstacles = [], road = null }
     steer: 0,
     yawRate: 0,
     slip: 0,
+    dragScale: 1,
+    gripScale: 1,
     pitch: { x: 0, v: 0 },
     roll: { x: 0, v: 0 },
   };
@@ -303,7 +307,7 @@ export function createCarController(car, { bounds, obstacles = [], road = null }
   function update(dt, input, engine = null, { rock = true } = {}) {
     // ── Throttle / brake / drag ───────────────────────────────
     const throttle = (input.forward ? 1 : 0) - (input.back ? 1 : 0);
-    const aero = CONFIG.aeroDrag * st.speed * Math.abs(st.speed);
+    const aero = CONFIG.aeroDrag * st.dragScale * st.speed * Math.abs(st.speed);
     if (throttle > 0) {
       if (st.speed < 0) {
         st.speed += CONFIG.brake * dt;
@@ -328,7 +332,7 @@ export function createCarController(car, { bounds, obstacles = [], road = null }
 
     // Front grip rolls off at high speed and under hard braking (understeer)
     const brakingAtSpeed = input.back && st.speed > 4 ? 1 : 0;
-    const frontGrip = clamp(1 - 0.38 * speedRatio - 0.25 * brakingAtSpeed, 0.35, 1);
+    const frontGrip = clamp((1 - 0.38 * speedRatio - 0.25 * brakingAtSpeed) * st.gripScale, 0.35, 1.15);
     const targetYaw = ((st.speed * Math.tan(st.steer)) / wheelbase) * frontGrip;
     // Slight tail-out kick when snapping throttle or braking while turning
     const oversteerBias =
@@ -347,7 +351,7 @@ export function createCarController(car, { bounds, obstacles = [], road = null }
     st.speed = rotFwd;
 
     // Lateral tire friction fights sideways velocity, capped at traction limit
-    const rearGrip = clamp(1 - 0.34 * speedRatio - 0.24 * brakingAtSpeed, 0.38, 1);
+    const rearGrip = clamp((1 - 0.34 * speedRatio - 0.24 * brakingAtSpeed) * st.gripScale, 0.35, 1.2);
     const latDecay = Math.min(0.95, CONFIG.latGrip * rearGrip * dt);
     const maxLatDv = CONFIG.maxLatAccel * rearGrip * dt;
     const latResist = clamp(-rotLat * latDecay, -maxLatDv, maxLatDv);
@@ -431,6 +435,10 @@ export function createCarController(car, { bounds, obstacles = [], road = null }
   return {
     update,
     reset,
+    setAeroModifiers({ dragDelta = 0, gripDelta = 0 } = {}) {
+      st.dragScale = clamp(1 + dragDelta, 0.72, 1.35);
+      st.gripScale = clamp(1 + gripDelta, 0.72, 1.28);
+    },
     get speed() {
       return st.speed;
     },

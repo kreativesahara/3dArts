@@ -19,6 +19,8 @@ import * as THREE from 'three';
 
 const SIDES = { L: 'left', R: 'right' };
 const DOOR_OPEN_ANGLE = THREE.MathUtils.degToRad(64);
+const BONNET_OPEN_ANGLE = THREE.MathUtils.degToRad(50);
+const HATCH_OPEN_ANGLE = -THREE.MathUtils.degToRad(54);
 export const WHEEL_TAGS = ['FL', 'FR', 'RL', 'RR'];
 export const CAR_PART_NAMES = [
   'bonnet',
@@ -342,12 +344,18 @@ export function readCarParts(model, bodyNode = null) {
     // Swinging out: the rear edge moves away from the car.
     .map((d) => ({ ...d, openAngle: (d.side === 'left' ? -1 : 1) * DOOR_OPEN_ANGLE }));
 
+  const panels = [
+    parts.bonnet ? { id: 'bonnet', hinge: parts.bonnet, axis: 'x', openAngle: BONNET_OPEN_ANGLE } : null,
+    parts.rear_hatch ? { id: 'rearHatch', hinge: parts.rear_hatch, axis: 'x', openAngle: HATCH_OPEN_ANGLE } : null,
+  ].filter(Boolean);
+
   const { lights, anchors } = collectCarLighting(parts, model, bodyNode);
 
   return {
     parts,
     lights,
     doors,
+    panels,
     anchors,
   };
 }

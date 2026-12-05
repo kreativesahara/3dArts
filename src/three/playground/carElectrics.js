@@ -106,7 +106,7 @@ function lamp(material) {
 }
 
 export function createCarElectrics(car, sources, { reducedMotion = false, onSound, onChange } = {}) {
-  const { body, doors: rigDoors } = car;
+  const { body, doors: rigDoors, panels: rigPanels = [] } = car;
   const sides = ['left', 'right'];
 
   // ── Lamp segments & dynamically wired anchors ───────────────
@@ -200,9 +200,12 @@ export function createCarElectrics(car, sources, { reducedMotion = false, onSoun
     c.sprite.visible = c.level > 0.02;
   };
 
-  // ── Doors ───────────────────────────────────────────────────
+  // ── Doors & Hinged Body Panels (bonnet / rear hatch) ───────
   const doors = Object.fromEntries(
-    rigDoors.map((d) => [d.side, { ...d, open: false, spring: { x: 0, v: 0 }, closing: false }])
+    rigDoors.map((d) => [d.side, { ...d, axis: 'y', open: false, spring: { x: 0, v: 0 }, closing: false }])
+  );
+  const panels = Object.fromEntries(
+    rigPanels.map((p) => [p.id, { ...p, open: false, spring: { x: 0, v: 0 }, closing: false }])
   );
 
   // ── State ───────────────────────────────────────────────────
@@ -232,6 +235,8 @@ export function createCarElectrics(car, sources, { reducedMotion = false, onSoun
       lights: st.lights,
       doors: { left: !!doors.left?.open, right: !!doors.right?.open },
       hasDoors: { left: !!doors.left, right: !!doors.right },
+      panels: { bonnet: !!panels.bonnet?.open, rearHatch: !!panels.rearHatch?.open },
+      hasPanels: { bonnet: !!panels.bonnet, rearHatch: !!panels.rearHatch },
       brake: st.brake,
       reverse: st.reverse,
       blinkOn: st.blinkOn,
@@ -282,8 +287,25 @@ export function createCarElectrics(car, sources, { reducedMotion = false, onSoun
       if (reducedMotion) {
         d.spring.x = d.open ? d.openAngle : 0;
         d.spring.v = 0;
-        d.hinge.rotation.y = d.spring.x;
+        d.hinge.rotation[d.axis || 'y'] = d.spring.x;
         if (!d.open) onSound?.('thunk');
+      }
+      notify();
+      return true;
+    },
+    /** @returns false when bonnet/rearHatch can't open (moving / missing). */
+    togglePanel(id, speedRatio = 0) {
+      const p = panels[id];
+      if (!p) return false;
+      if (!p.open && Math.abs(speedRatio) > DOOR_AUTOCLOSE_SPEED) return false;
+      p.open = !p.open;
+      p.closing = !p.open;
+      if (p.open) onSound?.('unlatch');
+      if (reducedMotion) {
+        p.spring.x = p.open ? p.openAngle : 0;
+        p.spring.v = 0;
+        p.hinge.rotation[p.axis || 'x'] = p.spring.x;
+        if (!p.open) onSound?.('thunk');
       }
       notify();
       return true;
@@ -374,9 +396,9 @@ export function createCarElectrics(car, sources, { reducedMotion = false, onSoun
     sources.rear.intensity = damp(sources.rear.intensity, rearTarget, 25, dt);
     sources.rear.color.lerp(st.reverse ? REAR_WHITE : REAR_RED, k);
 
-    // ── Doors ──
+    // ── Doors & Panels ──
     let moving = false;
-    for (const d of Object.values(doors)) {
+    for (const d of [...Object.values(doors), ...Object.values(panels)]) {
       if (d.open && Math.abs(speedRatio) > DOOR_AUTOCLOSE_SPEED) {
         d.open = false;
         d.closing = true;
@@ -403,7 +425,7 @@ export function createCarElectrics(car, sources, { reducedMotion = false, onSoun
         d.closing = false;
         onSound?.('thunk');
       }
-      d.hinge.rotation.y = d.spring.x;
+      d.hinge.rotation[d.axis || 'y'] = d.spring.x;
       if (Math.abs(d.spring.v) > 1e-4 || Math.abs(d.spring.x - target) > 1e-4) moving = true;
     }
 
